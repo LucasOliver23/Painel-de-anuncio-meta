@@ -1,0 +1,10 @@
+Painel de Anúncios Meta — site independente (Next.js) com login, 5 telas e achar anúncio que vende
+
+- Site independente em Next.js 14 + TypeScript + Tailwind: abre no Windows e no celular, sem precisar entrar no Muse; login com Google via Supabase Auth, com modo local quando o Supabase não está configurado
+- 5 telas aprovadas no mockup: Radar de Produtos, Método de Teste Validado, Aprovar Campanha, Resultados e Conexões (Meta, Kiwify, Eduzz, Monetizze, Kirvano)
+- Método de Teste Validado valendo no código: R$ 20/dia, até 3 dias, no máximo R$ 60, 3 criativos A/B/C, corte em R$ 25 sem venda, escala só depois da primeira venda validada; nada sobe sem aprovação
+- Novo: Achar anúncio que vende — busca na Biblioteca de Anúncios da Meta, cola o texto e a IA cria uma versão melhorada com palavras próprias, sem copiar o original, com aprovação antes de usar
+- IA dentro do app via Groq (plano grátis, chave só em .env.local), com as mesmas regras do Thor: aprovar antes de subir, testar pequeno, aprender com erros e acertos no diário
+- Resultados calculam gasto, vendas, lucro e ROAS; sugestões de pausar/escalar só valem com aprovação
+- README em português com como rodar, como publicar grátis na Vercel e o que ainda é exemplo (produtos iniciais, botão Conectar e publicação real na Meta, que precisa de Gerenciador de Negócios + conta de anúncios + autorização oficial)
+- Testes das regras do método (vitest), build e lint verificados localmente

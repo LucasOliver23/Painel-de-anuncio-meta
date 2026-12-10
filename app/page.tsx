@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { gastoGoogle, montarRascunhoGoogleAds, resumoParaCopiar, vendasGoogle } from "../lib/google-ads";
 import { REGRAS, custoPorVenda, devePausarCriativo, gastoMaxTeste, lucro, podeEscalar, roas } from "../lib/rules";
 import { APRENDIZADOS_EXEMPLO, CONEXOES_INICIAIS, PRODUTOS_EXEMPLO } from "../lib/seed";
 import { load, save } from "../lib/store";
 import { supabase, supabaseConfigured } from "../lib/supabase";
-import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, MetaStatusApi, Produto, VendaReal, WebhookStatusApi } from "../lib/types";
+import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, GoogleAdsDraft, GoogleAdsStatusApi, MetaStatusApi, Produto, VendaReal, WebhookStatusApi } from "../lib/types";
 
-type Aba = "inicio" | "radar" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes" | "primeiro-teste";
+type Aba = "inicio" | "radar" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes" | "google-ads" | "primeiro-teste";
 const ABAS: { id: Aba; nome: string }[] = [
   { id: "inicio", nome: "Início" },
   { id: "radar", nome: "Radar" },
@@ -16,6 +17,7 @@ const ABAS: { id: Aba; nome: string }[] = [
   { id: "resultados", nome: "Resultados" },
   { id: "metodo", nome: "Método" },
   { id: "conexoes", nome: "Conexões" },
+  { id: "google-ads", nome: "Google Ads" },
   { id: "primeiro-teste", nome: "Primeiro teste" },
 ];
 
@@ -51,12 +53,20 @@ export default function Page() {
   const [vendasReais, setVendasReais] = useState<VendaReal[]>([]);
   const [vendasPersistindo, setVendasPersistindo] = useState(false);
   const [carregandoStatus, setCarregandoStatus] = useState(false);
+  // Google Ads — seção nova, separada da Meta. A Meta continua guardada
+  // para depois: nada dela foi mudado.
+  const [googleStatus, setGoogleStatus] = useState<GoogleAdsStatusApi | null>(null);
+  const [rascunhosGoogle, setRascunhosGoogle] = useState<GoogleAdsDraft[]>(() => load("rascunhosGoogle", []));
+  const [googleProdutoId, setGoogleProdutoId] = useState<string>("");
+  const [googleLandingUrl, setGoogleLandingUrl] = useState("");
+  const [googleOrcamento, setGoogleOrcamento] = useState<number>(REGRAS.orcamentoDia);
 
   useEffect(() => { save("produtos", produtos); }, [produtos]);
   useEffect(() => { save("campanhas", campanhas); }, [campanhas]);
   useEffect(() => { save("aprendizados", aprendizados); }, [aprendizados]);
   useEffect(() => { save("conexoes", conexoes); }, [conexoes]);
   useEffect(() => { save("anuncios", anunciosSalvos); }, [anunciosSalvos]);
+  useEffect(() => { save("rascunhosGoogle", rascunhosGoogle); }, [rascunhosGoogle]);
   useEffect(() => {
     setUsuario(load("usuario", null));
     if (supabase) supabase.auth.getUser().then(({ data }) => {
@@ -69,6 +79,8 @@ export default function Page() {
     try {
       const m = await fetch("/api/meta/status").then((r) => r.json()).catch(() => null);
       if (m) setMetaStatus(m as MetaStatusApi);
+      const g = await fetch("/api/google-ads/status").then((r) => r.json()).catch(() => null);
+      if (g) setGoogleStatus(g as GoogleAdsStatusApi);
       const plats = ["kiwify", "eduzz", "monetizze", "kirvano"];
       const novo: Record<string, WebhookStatusApi> = {};
       for (const p of plats) {
@@ -82,9 +94,9 @@ export default function Page() {
     setCarregandoStatus(false);
   }
 
-  // Verifica de verdade sempre que abre Conexões, Resultados ou Primeiro teste.
+  // Verifica de verdade sempre que abre Conexões, Resultados, Google Ads ou Primeiro teste.
   useEffect(() => {
-    if (aba === "conexoes" || aba === "resultados" || aba === "primeiro-teste" || aba === "aprovar") void verificarConexoes();
+    if (aba === "conexoes" || aba === "resultados" || aba === "primeiro-teste" || aba === "aprovar" || aba === "google-ads") void verificarConexoes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aba]);
 
@@ -94,8 +106,13 @@ export default function Page() {
       gasto += cr.gasto; vendas += cr.vendas;
       receita += cr.vendas * (produtos.find((p) => p.id === c.produtoId)?.comissao ?? 0);
     }
+    // Google Ads: o gasto e as vendas anotados nos rascunhos do Google
+    // entram no mesmo total — o lucro real é comissões − (gasto Meta + gasto Google).
+    gasto += gastoGoogle(rascunhosGoogle);
+    vendas += vendasGoogle(rascunhosGoogle);
+    receita += rascunhosGoogle.reduce((s, r) => s + r.vendas * (produtos.find((p) => p.id === r.produtoId)?.comissao ?? 0), 0);
     return { gasto, lucro: lucro(receita, gasto), receita, roas: roas(receita, gasto), vendas };
-  }, [campanhas, produtos]);
+  }, [campanhas, produtos, rascunhosGoogle]);
 
   const entrarLocal = (nome: string) => { setUsuario(nome || "Lucas"); save("usuario", nome || "Lucas"); };
   const sair = () => { setUsuario(null); save("usuario", null); };
@@ -134,6 +151,34 @@ export default function Page() {
       id: `c-${Date.now()}`, orcamentoDia: orcamento, produtoId: produtoSel.id, produtoNome: produtoSel.nome, status: "teste",
     };
     setCampanhas([nova, ...campanhas]);
+  }
+
+  // --- Google Ads (só rascunho — nunca publica nem gasta sozinho) ---
+  function montarRascunhoGoogle() {
+    const p = produtos.find((x) => x.id === googleProdutoId) || produtoSel || produtos[0];
+    if (!p) { setMensagem("Escolha um produto no Radar primeiro."); return; }
+    if (!googleLandingUrl.trim()) { setMensagem("Cole o link da página de vendas (onde o cliente cai depois de clicar no anúncio)."); return; }
+    const rascunho = montarRascunhoGoogleAds(p, { landingUrl: googleLandingUrl.trim(), orcamentoDia: googleOrcamento });
+    setRascunhosGoogle([rascunho, ...rascunhosGoogle]);
+    setMensagem(`Rascunho do Google Ads montado para ${p.nome}. É só um rascunho — nada foi criado no Google e nenhum dinheiro foi gasto. Confira abaixo, aprove se gostar e copie para criar em ads.google.com.`);
+  }
+
+  function aprovarRascunhoGoogle(id: string) {
+    setRascunhosGoogle(rascunhosGoogle.map((r) => r.id === id ? { ...r, status: "aprovado" } : r));
+    setMensagem("Rascunho do Google Ads aprovado por você — mas atenção: aprovar aqui NÃO cria a campanha no Google Ads sozinho. A criação automática pela API ainda não está ligada. Copie os dados do rascunho (botão abaixo) e crie a campanha em ads.google.com com os mesmos dados. Nenhum valor é cobrado pelo painel.");
+  }
+
+  function registrarResultadoGoogle(rascunhoId: string, gasto: number, vendas: number) {
+    setRascunhosGoogle(rascunhosGoogle.map((r) => r.id === rascunhoId ? { ...r, gasto: r.gasto + gasto, vendas: r.vendas + vendas } : r));
+  }
+
+  function copiarRascunhoGoogle(r: GoogleAdsDraft) {
+    const texto = resumoParaCopiar(r);
+    void navigator.clipboard?.writeText(texto).then(() => {
+      setMensagem("Rascunho do Google Ads copiado. Cole em ads.google.com ao criar a campanha de Pesquisa.");
+    }).catch(() => {
+      setMensagem("Não consegui copiar sozinho. Selecione o texto do rascunho abaixo e copie com Ctrl+C.");
+    });
   }
 
   function registrarResultado(campanhaId: string, criativoId: string, gasto: number, vendas: number) {
@@ -333,6 +378,18 @@ export default function Page() {
               ))}
             </article>
           ))}
+          {rascunhosGoogle.length > 0 && (
+            <div className="mt-6 rounded bg-card p-4">
+              <h3 className="font-bold">Google Ads — gasto e vendas (anote como o Google Ads mostra)</h3>
+              <p className="mt-1 text-sm text-slate-300">O gasto do Google entra no mesmo total acima: o lucro real é comissões recebidas − (gasto Meta + gasto Google). Anote aqui o que o Google Ads mostrar — o painel não lê o gasto sozinho.</p>
+              {rascunhosGoogle.map((r) => (
+                <div key={r.id} className="mt-2 rounded bg-navy p-3 text-sm">
+                  <p>{r.produtoNome} ({r.status === "aprovado" ? "aprovado" : "rascunho"}): gasto {BRL(r.gasto)} · vendas {r.vendas} · custo/venda {BRL(custoPorVenda(r.gasto, r.vendas))} {devePausarCriativo(r.gasto, r.vendas) && <span className="text-red-400 font-bold">— PAUSAR: gastou R$ 25 sem vender</span>}</p>
+                  <div className="mt-2 flex gap-2"><button onClick={() => registrarResultadoGoogle(r.id, 10, 0)} className="rounded border border-slate-500 px-2 py-1">+ R$ 10 gasto</button><button onClick={() => registrarResultadoGoogle(r.id, 0, 1)} className="rounded border border-green px-2 py-1 text-green">+ 1 venda</button></div>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="mt-6 rounded bg-card p-4">
             <h3 className="font-bold">Vendas de verdade (chegaram por webhook)</h3>
             {!vendasPersistindo && <p className="mt-1 text-sm text-yellow-200">Atenção: as vendas estão guardadas só na memória do servidor — se o site reiniciar, elas somem. Para guardar de verdade, configure o Supabase com SUPABASE_SERVICE_ROLE_KEY (veja o README).</p>}
@@ -340,7 +397,7 @@ export default function Page() {
               <p className="mt-2 text-sm text-slate-300">Nenhuma venda chegou ainda. Quando uma venda for aprovada na plataforma, ela aparece aqui sozinha — sem você digitar nada. O lucro real é: comissões recebidas − gasto em anúncios.</p>
             ) : (
               <>
-                <p className="mt-2 text-sm">Comissões recebidas: <b>{BRL(vendasReais.reduce((s, v) => s + v.comissao, 0))}</b> · Gasto em anúncios: {BRL(totais.gasto)} · <b>Lucro real: {BRL(vendasReais.reduce((s, v) => s + v.comissao, 0) - totais.gasto)}</b></p>
+                <p className="mt-2 text-sm">Comissões recebidas: <b>{BRL(vendasReais.reduce((s, v) => s + v.comissao, 0))}</b> · Gasto em anúncios (Meta + Google): {BRL(totais.gasto)} · <b>Lucro real: {BRL(vendasReais.reduce((s, v) => s + v.comissao, 0) - totais.gasto)}</b></p>
                 {vendasReais.map((v) => (
                   <p key={v.id} className="mt-2 text-sm text-slate-300">✅ {v.produto} · {v.plataforma} · {BRL(v.valor)} (comissão {BRL(v.comissao)}) · {v.data} · pedido {v.pedidoId}</p>
                 ))}
@@ -402,6 +459,70 @@ export default function Page() {
             })}
           </div>
           <p className="mt-4 text-sm text-slate-400">O passo a passo completo de cada plataforma, com os nomes das variáveis, está no README. Sem token da Meta e sem webhook, as campanhas ficam salvas como teste.</p>
+        </section>
+      )}
+
+      {aba === "google-ads" && (
+        <section className="mt-6">
+          <div className="rounded bg-card p-4">
+            <h2 className="text-xl font-bold">Google Ads — comece por aqui</h2>
+            <p className="mt-1 text-sm text-slate-300">Suas contas da Meta estão desativadas e a Meta fica guardada para depois — nada dela foi apagado. No Google Ads você começa do zero: o anúncio aparece para quem pesquisa no Google. Para anunciar de verdade você precisa de 3 coisas: <b>1. uma conta no Google Ads</b> (crie em ads.google.com), <b>2. uma campanha</b> (o painel monta o rascunho abaixo) e <b>3. um token de desenvolvedor da API</b> só se quiser que o painel valide a conta sozinho. Sem o token, o rascunho continua funcionando — você cria a campanha copiando os dados.</p>
+            <p className="mt-2 text-sm text-yellow-200">Como na Meta: nada é publicado e nenhum dinheiro é gasto sem a sua aprovação. A criação automática da campanha pela API do Google Ads ainda NÃO está ligada — aprovar aqui só marca o rascunho como aprovado; a campanha é criada por você em ads.google.com com os dados copiados.</p>
+            <button onClick={() => void verificarConexoes()} disabled={carregandoStatus} className="mt-4 rounded bg-green px-4 py-2 font-bold text-slate-900">{carregandoStatus ? "Verificando…" : "Verificar Google Ads de novo"}</button>
+            {googleStatus && (
+              <p className={`mt-3 rounded p-3 text-sm ${googleStatus.status === "conectada" ? "bg-green/20 text-green-200" : "bg-yellow-900/50 text-yellow-200"}`}>
+                Google Ads: {googleStatus.status === "conectada" ? `conectado de verdade — ${googleStatus.customerNome || googleStatus.customerId}` : googleStatus.mensagem}
+              </p>
+            )}
+            {!googleStatus && <p className="mt-3 text-sm text-slate-400">Toque em verificar para checar a conexão com o Google Ads.</p>}
+            <p className="mt-2 text-sm text-slate-400">Passo a passo (detalhes no README): 1. Crie a conta em ads.google.com. 2. Em Ferramentas → Central da API, peça o acesso à API e anote o token de desenvolvedor. 3. Autorize a conta Google (OAuth) para gerar o token de acesso. 4. Na Vercel, em Settings → Environment Variables, crie GOOGLE_ADS_DEVELOPER_TOKEN, GOOGLE_ADS_CLIENT_CUSTOMER_ID e GOOGLE_ADS_ACCESS_TOKEN (todos Secret). 5. Faça Redeploy e toque em &quot;Verificar Google Ads de novo&quot;.</p>
+          </div>
+
+          <div className="mt-4 rounded bg-card p-4">
+            <h3 className="font-bold">Montar o rascunho da campanha (Pesquisa no Google)</h3>
+            <p className="mt-1 text-sm text-slate-300">Escolha o produto do Radar, cole o link da página de vendas e o painel monta títulos (até 30 letras), descrições (até 90 letras), palavras-chave e o orçamento do teste: R$ {googleOrcamento}/dia, até 3 dias, corte em R$ 25 sem venda — o mesmo Método de Teste Validado da Meta.</p>
+            <label className="mt-3 block text-sm text-slate-300">Produto do Radar</label>
+            <select value={googleProdutoId} onChange={(e) => setGoogleProdutoId(e.target.value)} className="mt-1 w-full rounded bg-navy p-3">
+              <option value="">Usar o produto da campanha atual / primeiro do Radar</option>
+              {produtos.map((p) => <option key={p.id} value={p.id}>{p.nome} — {p.nicho}</option>)}
+            </select>
+            <label className="mt-2 block text-sm text-slate-300">Link da página de vendas (onde o cliente cai depois do clique)</label>
+            <input value={googleLandingUrl} onChange={(e) => setGoogleLandingUrl(e.target.value)} placeholder="https://exemplo.com/pagina-do-produto" className="mt-1 w-full rounded bg-navy p-3" />
+            <label className="mt-3 block text-sm">Orçamento por dia: R$ {googleOrcamento}</label>
+            <input type="range" min={10} max={100} step={5} value={googleOrcamento} onChange={(e) => setGoogleOrcamento(Number(e.target.value))} className="w-full" />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button onClick={() => { const p = produtos.find((x) => x.id === googleProdutoId) || produtoSel || produtos[0]; if (p) void chamarIa(`Crie títulos curtos (até 30 letras), 2 descrições (até 90 letras) e 10 palavras-chave para uma campanha de Pesquisa do Google Ads vendendo ${p.nome}, nicho ${p.nicho}, preço R$ ${p.preco}. Português simples, sem promessa de resultado rápido.`); }} className="rounded border border-green px-4 py-2 text-green">Pedir títulos e palavras-chave à IA</button>
+              <button onClick={montarRascunhoGoogle} className="rounded bg-green px-4 py-2 font-bold text-slate-900">Montar rascunho Google Ads</button>
+            </div>
+            {carregandoIa && <p className="mt-3 text-sm">A IA está escrevendo…</p>}
+            {iaTexto && <pre className="mt-3 whitespace-pre-wrap rounded bg-navy p-3 text-sm">{iaTexto}</pre>}
+          </div>
+
+          {rascunhosGoogle.length > 0 && (
+            <div className="mt-4">
+              <h3 className="font-bold">Rascunhos do Google Ads ({rascunhosGoogle.length}) — nenhum foi criado no Google ainda</h3>
+              {rascunhosGoogle.map((r) => (
+                <article key={r.id} className="mt-3 rounded bg-card p-4">
+                  <p className="font-bold">{r.produtoNome} · {r.status === "aprovado" ? "✅ Aprovado (rascunho — crie em ads.google.com)" : "Rascunho"} · R$ {r.orcamentoDia}/dia · {r.criadaEm}</p>
+                  <p className="mt-1 text-sm text-slate-300">Página: {r.landingUrl}</p>
+                  <p className="mt-2 text-sm font-bold">Títulos:</p>
+                  {r.titulos.map((t, i) => <p key={i} className="text-sm text-slate-300">• {t}</p>)}
+                  <p className="mt-2 text-sm font-bold">Descrições:</p>
+                  {r.descricoes.map((t, i) => <p key={i} className="text-sm text-slate-300">• {t}</p>)}
+                  <p className="mt-2 text-sm font-bold">Palavras-chave:</p>
+                  <p className="text-sm text-slate-300">{r.palavrasChave.join(" · ")}</p>
+                  <p className="mt-2 text-sm text-slate-300">Gasto anotado: {BRL(r.gasto)} · Vendas: {r.vendas}</p>
+                  <pre className="mt-3 whitespace-pre-wrap rounded bg-navy p-3 text-sm">{resumoParaCopiar(r)}</pre>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button onClick={() => copiarRascunhoGoogle(r)} className="rounded bg-green px-4 py-2 font-bold text-slate-900">Copiar rascunho</button>
+                    {r.status !== "aprovado" && <button onClick={() => aprovarRascunhoGoogle(r.id)} className="rounded border border-green px-4 py-2 text-green">Aprovar rascunho</button>}
+                  </div>
+                  <p className="mt-2 text-xs text-slate-400">Aprovar aqui não cria a campanha no Google sozinho. Depois de aprovar, copie o rascunho e crie a campanha de Pesquisa em ads.google.com — depois anote o gasto e as vendas na tela Resultados.</p>
+                </article>
+              ))}
+            </div>
+          )}
+          {rascunhosGoogle.length === 0 && <p className="mt-4 text-sm text-slate-300">Nenhum rascunho ainda. Monte o primeiro acima — é de graça e não gasta nada.</p>}
         </section>
       )}
 

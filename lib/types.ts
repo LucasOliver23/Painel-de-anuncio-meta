@@ -104,3 +104,29 @@ export interface VendaReal {
   evento: string;
   recebidoEm: string;
 }
+
+/** Status REAL do Google Ads, vindo de /api/google-ads/status (API do Google Ads, servidor). */
+export interface GoogleAdsStatusApi {
+  status: "conectada" | "sem_token" | "sem_conta" | "sem_oauth" | "token_invalido" | "erro";
+  customerId?: string;
+  customerNome?: string;
+  mensagem: string;
+}
+
+/** Rascunho de campanha do Google Ads (Pesquisa) — DRAFT ONLY.
+ * Nunca cria a campanha na API nem gasta dinheiro: fica salvo para
+ * copiar e criar em ads.google.com, depois da aprovação do Lucas. */
+export interface GoogleAdsDraft {
+  id: string;
+  produtoId: string;
+  produtoNome: string;
+  orcamentoDia: number;
+  landingUrl: string;
+  titulos: string[];
+  descricoes: string[];
+  palavrasChave: string[];
+  status: "rascunho" | "aprovado";
+  gasto: number;
+  vendas: number;
+  criadaEm: string;
+}

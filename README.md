@@ -9,6 +9,7 @@ Site para achar produtos bons, testar campanhas pequenas no Facebook/Meta e apro
 - **Achar anúncio:** busca automática na Biblioteca de Anúncios da Meta usando o produto escolhido no Radar (precisa do token `META_ADS_TOKEN`, veja abaixo) — ou, sem token, o fluxo manual: busca no site da Biblioteca, cola o texto de um anúncio que está no ar há muitos dias (provavelmente vende) e a IA cria uma versão melhorada, com palavras próprias. Nunca copia o original.
 - **Aprovar:** a IA monta público, texto e 3 criativos. Orçamento de R$ 10 a R$ 100/dia. Só sobe depois de você tocar em aprovar.
 - **Resultados:** você anota gasto e vendas como a Meta mostra, o painel calcula lucro e ROAS, sugere pausar ou escalar, e guarda erros e acertos no diário da IA.
+- **Google Ads (novo):** aba própria para começar pelo Google enquanto a Meta fica guardada para depois. Explica em português simples o que precisa (conta no Google Ads, campanha e token de desenvolvedor da API), valida a conta de verdade na API (`GET /api/google-ads/status`), monta o rascunho da campanha de Pesquisa (títulos, descrições, palavras-chave, orçamento de teste R$ 20/dia e link da página de vendas) com a ajuda da IA do Radar, e deixa copiar o rascunho para criar a campanha em ads.google.com. A criação automática da campanha pela API ainda NÃO está ligada: aprovar o rascunho aqui não cria nada no Google nem gasta dinheiro. Na tela Resultados, o gasto e as vendas do Google (anotados à mão, como na Meta) entram no mesmo total — o lucro real é comissões por webhook − (gasto Meta + gasto Google).
 - **Método de Teste Validado:** teste pequeno (R$ 20/dia, até 3 dias, no máximo R$ 60), 3 criativos A/B/C, corte em R$ 25 sem venda, escala devagar só depois da primeira venda validada.
 - **Conexões:** Meta/Facebook, Kiwify, Eduzz, Monetizze e Kirvano, com passo a passo em português simples.
 
@@ -48,6 +49,9 @@ npm test                     # testes das regras do método, da validação da M
 | `EDUZZ_WEBHOOK_SECRET` | Chave de origem (origin) do webhook da Eduzz, vista no Órbita |
 | `MONETIZZE_WEBHOOK_SECRET` | Chave única da Monetizze (Ferramentas → Postback) |
 | `KIRVANO_WEBHOOK_SECRET` | Token do webhook da Kirvano (igual ao criado em Integrações → Webhooks) |
+| `GOOGLE_ADS_DEVELOPER_TOKEN` | Token de desenvolvedor da API do Google Ads (só no servidor) — sem ele, o Google Ads aparece como "não conectado" e o rascunho continua funcionando |
+| `GOOGLE_ADS_CLIENT_CUSTOMER_ID` | ID da conta de anúncios do Google Ads (só os números, sem traços) |
+| `GOOGLE_ADS_ACCESS_TOKEN` | Token de acesso OAuth da conta Google com acesso à conta de anúncios (só no servidor) — o token de desenvolvedor sozinho não chama a API; sem ele, o painel diz que falta autorizar |
 
 Nunca coloque chave real no código nem no GitHub. Só em `.env.local` e nas variáveis da Vercel.
 
@@ -56,10 +60,36 @@ Nunca coloque chave real no código nem no GitHub. Só em `.env.local` e nas var
 - **De verdade:** telas, login local/Google (com Supabase), regras do método com testes, cálculo de lucro/ROAS, diário de aprendizado, chamada à IA pela Groq quando a chave está configurada.
 - **De verdade (novo):** a tela Conexões verifica a Meta na API oficial e cada plataforma de venda por webhook — nada é "exemplo" ali. A Meta só aparece como conectada depois que o token e a conta de anúncios são validados na Graph API (`GET /api/meta/status`). Kiwify, Eduzz, Monetizze e Kirvano só aparecem como "recebendo vendas" depois que uma venda chega de verdade pelo webhook (`POST /api/webhooks/<plataforma>`). A tela Resultados calcula o lucro real com as comissões recebidas por webhook menos o gasto em anúncios.
 - **Exemplo / ainda falta conectar:** os 4 produtos iniciais do Radar.
-- **Ainda NÃO é publicação automática:** aprovar uma campanha com a Meta validada salva a campanha como teste aprovado e deixa os dados prontos — a criação da campanha dentro do Gerenciador de Anúncios pela API de Marketing da Meta ainda não está ligada. Ou seja: mesmo com a Meta conectada, o painel não sobe a campanha sozinho nem gasta dinheiro; você cria a campanha no Gerenciador com os mesmos dados (produto, público e 3 criativos) até essa próxima etapa existir. Sem a Meta validada, a campanha fica salva só como teste.
+- **Ainda NÃO é publicação automática (Meta):** aprovar uma campanha com a Meta validada salva a campanha como teste aprovado e deixa os dados prontos — a criação da campanha dentro do Gerenciador de Anúncios pela API de Marketing da Meta ainda não está ligada. Ou seja: mesmo com a Meta conectada, o painel não sobe a campanha sozinho nem gasta dinheiro; você cria a campanha no Gerenciador com os mesmos dados (produto, público e 3 criativos) até essa próxima etapa existir. Sem a Meta validada, a campanha fica salva só como teste.
+- **Ainda NÃO é publicação automática (Google Ads):** a aba Google Ads monta um RASCUNHO (títulos, descrições, palavras-chave, orçamento e página de destino) e deixa copiar tudo para criar a campanha de Pesquisa em ads.google.com. Aprovar o rascunho aqui só marca ele como aprovado — não cria a campanha na API do Google Ads nem gasta dinheiro. A criação automática pela API do Google Ads ainda não está ligada nesta etapa, de propósito: é o passo que mexe com dinheiro de verdade e precisa de conta, token de desenvolvedor e autorização OAuth validados primeiro.
 - **Biblioteca de Anúncios:** a busca automática usa a API oficial (`GET graph.facebook.com/v21.0/ads_archive`, com `search_terms`, `ad_active_status=ACTIVE`, `ad_reached_countries=['BR']`, `ad_type=ALL`, limite de 10 por busca). Sem `META_ADS_TOKEN`, ela avisa que não está configurada e o fluxo manual continua: você busca no site da Biblioteca e cola o texto aqui para a IA adaptar.
 
-## Conexões de verdade — o que o Lucas precisa fazer
+## Google Ads — começar por aqui (a Meta fica guardada para depois)
+
+Suas contas da Meta estão desativadas e o perfil está com restrição — por isso o começo agora é pelo Google Ads. Nada da Meta foi apagado: telas, rotas (`/api/meta/status`, `/api/biblioteca`) e webhooks continuam exatamente como estavam, guardados para quando você voltar.
+
+### O que o Google Ads precisa (em linguagem simples)
+
+Para anunciar no Google, o anúncio aparece para quem pesquisa no Google. Você precisa de 3 coisas:
+
+1. **Uma conta no Google Ads** — crie em [ads.google.com](https://ads.google.com). É grátis criar; você só paga quando alguém clica no anúncio e só depois de colocar um cartão e ativar a campanha — o painel nunca faz isso sozinho.
+2. **Uma campanha** — o painel monta o rascunho na aba Google Ads (títulos, descrições, palavras-chave, orçamento de teste R$ 20/dia e o link da página de vendas), com a ajuda da mesma IA do Radar. Você aprova e copia os dados para criar a campanha em ads.google.com.
+3. **Um token de desenvolvedor da API** — só para o painel validar a conta sozinho. Sem ele, o rascunho continua funcionando normalmente; só não dá para checar a conexão de verdade.
+
+### Configurar o Google Ads — passo a passo
+
+1. **Crie a conta no Google Ads:** entre em [ads.google.com](https://ads.google.com) com a sua conta Google, clique em "Começar agora" e crie a conta. Anote o **ID da conta** (só os números, sem traços) que aparece no canto superior direito — é o `GOOGLE_ADS_CLIENT_CUSTOMER_ID`.
+2. **Peça o acesso à API (token de desenvolvedor):** em ads.google.com, vá em **Ferramentas → Central da API** (API Center) e solicite o acesso à API do Google Ads. O Google devolve um **token de desenvolvedor** — é o `GOOGLE_ADS_DEVELOPER_TOKEN`. Atenção: conta nova começa em **modo de teste** (test account) — nesse modo, a API só funciona com contas de teste e não cria campanhas reais. Para campanhas reais, o Google precisa aprovar o acesso básico/standard — pode levar alguns dias e o Google pode pedir informações da empresa. Sem a aprovação, use o painel em modo rascunho (copiar e criar em ads.google.com).
+3. **Autorize a conta Google (OAuth):** a API do Google Ads não aceita só o token de desenvolvedor — ela exige também a autorização de um usuário com acesso à conta de anúncios. Na prática: no [Google Cloud Console](https://console.cloud.google.com) (console.cloud.google.com), crie um projeto, ative a **Google Ads API**, crie credenciais OAuth 2.0 (ID do cliente) e autorize a conta que gerencia o Google Ads. O processo devolve um **token de acesso** (access token) — é o `GOOGLE_ADS_ACCESS_TOKEN`. Atenção: o token de acesso dura pouco (cerca de 1 hora). Para uso contínuo, o certo é guardar um **refresh token** e trocar por um access token novo quando vencer — essa renovação automática ainda não está no painel; por enquanto, gere um token de acesso novo quando o painel disser que o acesso venceu. Nunca cole nenhum token no chat nem no código.
+4. **Na Vercel:** em Settings → Environment Variables, crie as 3 variáveis como **Secret**: `GOOGLE_ADS_DEVELOPER_TOKEN`, `GOOGLE_ADS_CLIENT_CUSTOMER_ID` (só os números, sem traços) e `GOOGLE_ADS_ACCESS_TOKEN`. Depois faça **Redeploy**.
+5. **Confira:** na aba Google Ads, toque em "Verificar Google Ads de novo". O painel chama a API do Google Ads (`GET googleads.googleapis.com/v18/customers/{id}`) e mostra: conectado / falta o token / falta a conta / falta autorizar (OAuth) / acesso inválido ou vencido — com o nome da conta quando ela é encontrada.
+
+### O que o painel faz (e o que não faz) no Google Ads
+
+- **Faz:** valida a conta de verdade na API; monta o rascunho da campanha de Pesquisa a partir do produto do Radar (mesma IA da Groq, mesmo Método de Teste Validado: R$ 20/dia, até 3 dias, corte em R$ 25 sem venda); deixa copiar o rascunho pronto; soma o gasto e as vendas do Google (anotados à mão na tela Resultados) com os da Meta para o lucro real.
+- **Não faz:** não cria a campanha na API do Google Ads, não ativa campanha, não coloca cartão e não gasta dinheiro. Aprovar o rascunho aqui só marca ele como aprovado — a campanha é criada por você em ads.google.com com os dados copiados. Isso é de propósito: a criação automática é o passo que mexe com dinheiro de verdade e só deve ser ligada depois que a conta, o token e a autorização estiverem validados de ponta a ponta.
+
+### Conexões de verdade — o que o Lucas precisa fazer
 
 Nada aqui pede senha do Facebook nem de nenhuma plataforma. Tokens e segredos vão só nas variáveis da Vercel (Settings → Environment Variables, tipo Secret) ou no `.env.local` — nunca no código, nunca no GitHub, nunca no chat. Depois de mudar uma variável na Vercel, faça **Redeploy** e toque em "Verificar conexões de novo" na tela Conexões.
 

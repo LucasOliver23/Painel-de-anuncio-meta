@@ -32,7 +32,7 @@ export async function POST(req: Request) {
           { content: SYSTEM, role: "system" },
           { content: prompt, role: "user" },
         ],
-        model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+        model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
         temperature: 0.7,
       }),
       headers: {
@@ -42,7 +42,23 @@ export async function POST(req: Request) {
       method: "POST",
     });
     if (!res.ok) {
-      return NextResponse.json({ error: "A IA não respondeu. Confira a chave GROQ_API_KEY." }, { status: 502 });
+      let detail = "";
+      try {
+        const err = await res.json();
+        detail = err?.error?.message || err?.error?.code || "";
+      } catch {}
+      const hint =
+        res.status === 401
+          ? "Chave inválida ou revogada. Crie uma nova em console.groq.com > API Keys."
+          : res.status === 400
+            ? "Modelo não encontrado ou pedido inválido. Confira GROQ_MODEL."
+            : res.status === 429
+              ? "Limite da Groq atingido. Aguarde um pouco e tente de novo."
+              : "";
+      return NextResponse.json(
+        { error: `A IA não respondeu (Groq ${res.status}${detail ? ": " + detail : ""}). ${hint}`.trim() },
+        { status: 502 }
+      );
     }
     const data = await res.json();
     const texto = data.choices?.[0]?.message?.content || "A IA não devolveu texto.";

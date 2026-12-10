@@ -9,6 +9,7 @@ export interface Produto {
   nicho: string;
   motivo: string;
   exemplo?: boolean;
+  link?: string;
 }
 
 export type StatusCampanha = "teste" | "lucrando" | "pausada" | "prejuizo";

@@ -1,9 +1,8 @@
-Painel de Anúncios Meta — correção do modelo da Groq (os dois Llama foram aposentados)
+Painel de Anúncios Meta — adicionar produto real no Radar + correção da IA Groq
 
-- Os dois modelos Llama foram desligados pela Groq em 16/08/2026 para contas gratuitas/desenvolvedor: llama-3.3-70b-versatile e llama-3.1-8b-instant. Por isso a IA devolvia Groq 404 "model does not exist".
-- Modelo padrão trocado para openai/gpt-oss-20b, o substituto oficial indicado pela Groq para o llama-3.1-8b-instant (em app/api/ai/route.ts, .env.example e README.md).
-- A rota /api/ai continua devolvendo o erro real da Groq (código e mensagem) para diagnosticar chave/modelo/limite.
-- Nada muda em Meta, Google Ads, webhooks, Radar ou Resultados.
+- Radar: agora tem "Adicionar produto real da Kiwify" com nome, nicho, preço, comissão e link de afiliado (página de vendas, com afid=), e botão Remover em cada produto. Antes não havia como adicionar um produto — só os 4 de exemplo apareciam.
+- IA Groq: modelo trocado para openai/gpt-oss-20b (os Llama foram aposentados pela Groq em 16/08/2026); /api/ai devolve o erro real da Groq para diagnosticar. Na Vercel, GROQ_MODEL deve ser exatamente openai/gpt-oss-20b, com Redeploy depois.
+- Nada muda em Meta, Google Ads, webhooks ou Resultados.
 
-Testado: npm test 43/43 passou, npm run build passou.
-Depois de subir: na Vercel, mudar GROQ_MODEL para exatamente openai/gpt-oss-20b, Redeploy, e testar a IA no site de produção https://painel-meta-swart.vercel.app
+Testado: npm test 43/43 passou, lint sem erros, npm run build passou.
+Depois de subir: Redeploy na Vercel, abrir o Radar, rolar até "Adicionar produto real da Kiwify" e preencher com o produto Método Secar em 20 Dias (R$ 97,00, comissão R$ 72,75, link da Página 97,00).

@@ -31,6 +31,11 @@ export default function Page() {
   const [aprendizados, setAprendizados] = useState<Aprendizado[]>(() => load("aprendizados", APRENDIZADOS_EXEMPLO));
   const [conexoes] = useState<Conexao[]>(() => load("conexoes", CONEXOES_INICIAIS));
   const [produtoSel, setProdutoSel] = useState<Produto | null>(null);
+  const [novoNome, setNovoNome] = useState("");
+  const [novoPreco, setNovoPreco] = useState("");
+  const [novaComissao, setNovaComissao] = useState("");
+  const [novoLink, setNovoLink] = useState("");
+  const [novoNicho, setNovoNicho] = useState("Emagrecimento");
   const [orcamento, setOrcamento] = useState<number>(REGRAS.orcamentoDia);
   const [mensagem, setMensagem] = useState("");
   const [iaTexto, setIaTexto] = useState("");
@@ -130,6 +135,18 @@ export default function Page() {
   function montarCampanha(p: Produto) {
     setProdutoSel(p); setOrcamento(REGRAS.orcamentoDia); setAba("aprovar");
     setMensagem("Campanha montada como TESTE. Nada sobe sem você aprovar abaixo.");
+  }
+  function adicionarProduto() {
+    const preco = Number(String(novoPreco).replace(",", "."));
+    const comissao = Number(String(novaComissao).replace(",", "."));
+    if (!novoNome.trim() || !preco || !comissao) { setMensagem("Preencha nome, preço e comissão do produto."); return; }
+    const novo: Produto = { id: `p-${Date.now()}`, nome: novoNome.trim(), plataforma: "Kiwify", nicho: novoNicho.trim() || "Emagrecimento", preco, comissao, motivo: "Produto real que você escolheu na Kiwify.", exemplo: false, link: novoLink.trim() || undefined };
+    const lista = [...produtos, novo]; setProdutos(lista); save("produtos", lista);
+    setNovoNome(""); setNovoPreco(""); setNovaComissao(""); setNovoLink("");
+    setMensagem("Produto adicionado ao Radar. Agora clique em Montar campanha com este produto.");
+  }
+  function removerProduto(id: string) {
+    const lista = produtos.filter((x) => x.id !== id); setProdutos(lista); save("produtos", lista);
   }
 
   async function aprovarCampanha() {
@@ -280,6 +297,7 @@ export default function Page() {
       )}
 
       {aba === "radar" && (
+        <>
         <section className="mt-6 grid gap-4 md:grid-cols-2">
           {produtos.map((p) => (
             <article key={p.id} className="rounded bg-card p-4">
@@ -287,10 +305,30 @@ export default function Page() {
               <p className="text-sm text-slate-400">{p.plataforma} · {p.nicho} · Preço {BRL(p.preco)} · Comissão {BRL(p.comissao)}</p>
               <p className="mt-2 text-sm text-slate-300">Por que a IA escolheu: {p.motivo}</p>
               {p.exemplo && <p className="text-xs text-yellow-300">Produto de exemplo — troque pelos seus.</p>}
+              {p.link && <p className="mt-1 break-all text-xs text-slate-400">Link: {p.link}</p>}
               <button onClick={() => montarCampanha(p)} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">Montar campanha com este produto</button>
+              <button onClick={() => removerProduto(p.id)} className="ml-2 mt-3 rounded border border-slate-600 px-3 py-2 text-sm text-slate-300">Remover</button>
             </article>
           ))}
         </section>
+        <section className="mt-6 rounded bg-card p-4">
+          <h2 className="text-xl font-bold">Adicionar produto real da Kiwify</h2>
+          <p className="mt-1 text-sm text-slate-300">Cole os dados do produto que você escolheu. O link é o seu link de afiliado (com afid=), não o link do webhook.</p>
+          <label className="mt-3 block text-sm text-slate-300">Nome do produto</label>
+          <input value={novoNome} onChange={(e) => setNovoNome(e.target.value)} placeholder="Método Secar em 20 Dias" className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
+          <label className="mt-3 block text-sm text-slate-300">Nicho</label>
+          <input value={novoNicho} onChange={(e) => setNovoNicho(e.target.value)} className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
+          <div className="grid grid-cols-2 gap-4">
+            <div><label className="mt-3 block text-sm text-slate-300">Preço (R$)</label>
+            <input value={novoPreco} onChange={(e) => setNovoPreco(e.target.value)} placeholder="97" inputMode="decimal" className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" /></div>
+            <div><label className="mt-3 block text-sm text-slate-300">Comissão (R$)</label>
+            <input value={novaComissao} onChange={(e) => setNovaComissao(e.target.value)} placeholder="72,75" inputMode="decimal" className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" /></div>
+          </div>
+          <label className="mt-3 block text-sm text-slate-300">Link de afiliado (página de vendas)</label>
+          <input value={novoLink} onChange={(e) => setNovoLink(e.target.value)} placeholder="https://kiwify.app/..." className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
+          <button onClick={adicionarProduto} className="mt-4 rounded bg-green px-4 py-2 font-bold text-slate-900">Adicionar ao Radar</button>
+        </section>
+        </>
       )}
 
       {aba === "achar" && (

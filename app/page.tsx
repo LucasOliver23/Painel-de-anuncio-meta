@@ -5,7 +5,7 @@ import { REGRAS, custoPorVenda, devePausarCriativo, gastoMaxTeste, lucro, podeEs
 import { APRENDIZADOS_EXEMPLO, CONEXOES_INICIAIS, PRODUTOS_EXEMPLO } from "../lib/seed";
 import { load, save } from "../lib/store";
 import { supabase, supabaseConfigured } from "../lib/supabase";
-import type { AnuncioEncontrado, Aprendizado, Campanha, Conexao, Produto } from "../lib/types";
+import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, Produto } from "../lib/types";
 
 type Aba = "inicio" | "radar" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes";
 const ABAS: { id: Aba; nome: string }[] = [
@@ -36,6 +36,12 @@ export default function Page() {
   const [anuncioPagina, setAnuncioPagina] = useState("");
   const [anuncioDias, setAnuncioDias] = useState(30);
   const [anunciosSalvos, setAnunciosSalvos] = useState<AnuncioEncontrado[]>(() => load("anuncios", []));
+  const [produtoBuscaId, setProdutoBuscaId] = useState<string>("");
+  const [termoBusca, setTermoBusca] = useState("");
+  const [anunciosBib, setAnunciosBib] = useState<AnuncioBiblioteca[]>([]);
+  const [buscandoBib, setBuscandoBib] = useState(false);
+  const [erroBib, setErroBib] = useState("");
+  const [avisoBib, setAvisoBib] = useState("");
 
   useEffect(() => { save("produtos", produtos); }, [produtos]);
   useEffect(() => { save("campanhas", campanhas); }, [campanhas]);
@@ -108,16 +114,44 @@ export default function Page() {
     }
   }
 
-  async function analisarAnuncio() {
+  async function analisarAnuncio(override?: { diasNoAr: number; pagina: string; textoOriginal: string }) {
+    const dados = override || { diasNoAr: anuncioDias, pagina: anuncioPagina, textoOriginal: anuncioTexto };
     setCarregandoIa(true);
     try {
-      const r = await fetch("/api/analisar-anuncio", { body: JSON.stringify({ diasNoAr: anuncioDias, pagina: anuncioPagina, textoOriginal: anuncioTexto }), headers: { "Content-Type": "application/json" }, method: "POST" });
+      const r = await fetch("/api/analisar-anuncio", { body: JSON.stringify(dados), headers: { "Content-Type": "application/json" }, method: "POST" });
       const d = await r.json();
       if (!r.ok) { setIaTexto(d.error || "Não consegui analisar."); return; }
       setIaTexto(d.texto);
-      setAnunciosSalvos([{ data: new Date().toLocaleDateString("pt-BR"), diasNoAr: anuncioDias, id: `ad-${Date.now()}`, pagina: anuncioPagina || "Biblioteca de Anúncios", textoOriginal: anuncioTexto, titulo: `Anúncio de ${anuncioPagina || "concorrente"}`, versaoMelhorada: d.texto }, ...anunciosSalvos]);
+      setAnunciosSalvos([{ data: new Date().toLocaleDateString("pt-BR"), diasNoAr: dados.diasNoAr, id: `ad-${Date.now()}`, pagina: dados.pagina || "Biblioteca de Anúncios", textoOriginal: dados.textoOriginal, titulo: `Anúncio de ${dados.pagina || "concorrente"}`, versaoMelhorada: d.texto }, ...anunciosSalvos]);
     } catch { setIaTexto("Falha ao falar com a IA. Tente de novo."); }
     setCarregandoIa(false);
+  }
+
+  function termoDaBusca(): string {
+    if (termoBusca.trim()) return termoBusca.trim();
+    const p = produtos.find((x) => x.id === produtoBuscaId) || produtoSel || produtos[0];
+    return p ? `${p.nome} ${p.nicho}` : "";
+  }
+
+  async function buscarNaBiblioteca() {
+    const termo = termoDaBusca();
+    if (termo.length < 2) { setErroBib("Escolha um produto no Radar ou digite o nicho para buscar."); return; }
+    setBuscandoBib(true); setErroBib(""); setAvisoBib(""); setAnunciosBib([]);
+    try {
+      const r = await fetch(`/api/biblioteca?termo=${encodeURIComponent(termo)}`);
+      const d = await r.json();
+      if (d.avisoCobertura) setAvisoBib(d.avisoCobertura);
+      if (!r.ok) { setErroBib(d.error || "Não consegui buscar na Biblioteca."); return; }
+      setAnunciosBib(d.anuncios || []);
+      if ((d.anuncios || []).length === 0) setErroBib("A API não devolveu nenhum anúncio para esse termo. Isso pode ser a cobertura da API — use o fluxo manual abaixo: busque no site da Biblioteca e cole o texto.");
+    } catch { setErroBib("Falha ao falar com a Biblioteca. Tente de novo."); }
+    setBuscandoBib(false);
+  }
+
+  function usarAnuncioDaBiblioteca(a: AnuncioBiblioteca) {
+    setAnuncioPagina(a.pagina); setAnuncioDias(a.diasNoAr); setAnuncioTexto(a.texto);
+    setMensagem(`Anúncio de ${a.pagina} escolhido (${a.diasNoAr} dias no ar). A IA vai criar a versão melhorada — aprove antes de usar.`);
+    void analisarAnuncio({ diasNoAr: a.diasNoAr, pagina: a.pagina, textoOriginal: a.texto });
   }
 
   if (!usuario) {
@@ -177,11 +211,40 @@ export default function Page() {
       {aba === "achar" && (
         <section className="mt-6 rounded bg-card p-4">
           <h2 className="text-xl font-bold">Achar anúncio que vende</h2>
-          <p className="mt-1 text-sm text-slate-300">1. Abra a <a className="text-green underline" href="https://www.facebook.com/ads/library" target="_blank" rel="noreferrer">Biblioteca de Anúncios da Meta</a> e busque o nicho (ex.: emagrecimento). 2. Anúncio que está no ar há muitos dias provavelmente está vendendo — é ele que vale analisar. 3. Cole o texto dele aqui. A IA cria uma versão melhorada, com palavras próprias, e você aprova antes de usar. Nunca copie o original.</p>
+          <p className="mt-1 text-sm text-slate-300">Anúncio que está no ar há muitos dias provavelmente está vendendo — é ele que vale analisar. A IA cria uma versão melhorada, com palavras próprias, e você aprova antes de usar. Nunca copie o original.</p>
+
+          <h3 className="mt-4 font-bold">1. Buscar automaticamente na Biblioteca</h3>
+          <p className="text-sm text-slate-300">Escolha o produto do Radar — o painel busca sozinho na API oficial da Biblioteca de Anúncios, só anúncios ativos no Brasil, os mais antigos primeiro. Precisa do token da Meta configurado (veja o README). Sem token, use o fluxo manual abaixo.</p>
+          <label className="mt-2 block text-sm text-slate-300">Produto do Radar</label>
+          <select value={produtoBuscaId} onChange={(e) => setProdutoBuscaId(e.target.value)} className="mt-1 w-full rounded bg-navy p-3">
+            <option value="">Usar o produto da campanha atual / primeiro do Radar</option>
+            {produtos.map((p) => <option key={p.id} value={p.id}>{p.nome} — {p.nicho}</option>)}
+          </select>
+          <label className="mt-2 block text-sm text-slate-300">Ou digite o nicho / palavra-chave (opcional)</label>
+          <input value={termoBusca} onChange={(e) => setTermoBusca(e.target.value)} placeholder="Ex.: emagrecimento" className="mt-1 w-full rounded bg-navy p-3" />
+          <button onClick={buscarNaBiblioteca} disabled={buscandoBib} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">{buscandoBib ? "Buscando…" : "Buscar automaticamente na Biblioteca"}</button>
+          {erroBib && <p className="mt-3 rounded bg-yellow-900/50 p-3 text-sm text-yellow-200">{erroBib}</p>}
+          {avisoBib && <p className="mt-3 text-sm text-slate-400">{avisoBib}</p>}
+          {anunciosBib.length > 0 && (
+            <div className="mt-4">
+              <h3 className="font-bold">Anúncios encontrados ({anunciosBib.length}) — os mais antigos primeiro</h3>
+              {anunciosBib.map((a) => (
+                <article key={a.id} className="mt-2 rounded bg-navy p-3">
+                  <p className="font-bold">{a.pagina} · {a.diasNoAr} dias no ar {a.plataformas.length > 0 && `· ${a.plataformas.join(", ")}`}</p>
+                  <p className="mt-1 text-sm text-slate-300">{a.texto ? a.texto.slice(0, 300) : "Sem texto — veja o anúncio original."}{a.texto && a.texto.length > 300 ? "…" : ""}</p>
+                  {a.snapshotUrl && <a className="text-green underline text-sm" href={a.snapshotUrl} target="_blank" rel="noreferrer">Ver anúncio original na Biblioteca</a>}
+                  <div><button onClick={() => usarAnuncioDaBiblioteca(a)} disabled={carregandoIa} className="mt-2 rounded bg-green px-4 py-2 font-bold text-slate-900">Usar este anúncio — IA cria versão melhorada</button></div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          <h3 className="mt-6 font-bold">2. Ou cole manualmente (sempre funciona)</h3>
+          <p className="text-sm text-slate-300">Abra a <a className="text-green underline" href="https://www.facebook.com/ads/library" target="_blank" rel="noreferrer">Biblioteca de Anúncios da Meta</a>, busque o nicho e cole o texto do anúncio aqui.</p>
           <input value={anuncioPagina} onChange={(e) => setAnuncioPagina(e.target.value)} placeholder="Página / anunciante" className="mt-4 w-full rounded bg-navy p-3" />
           <input type="number" value={anuncioDias} onChange={(e) => setAnuncioDias(Number(e.target.value))} placeholder="Dias no ar" className="mt-2 w-full rounded bg-navy p-3" />
           <textarea value={anuncioTexto} onChange={(e) => setAnuncioTexto(e.target.value)} placeholder="Cole aqui o texto do anúncio encontrado" rows={5} className="mt-2 w-full rounded bg-navy p-3" />
-          <button onClick={analisarAnuncio} disabled={carregandoIa} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">{carregandoIa ? "Analisando…" : "Analisar e criar versão melhorada"}</button>
+          <button onClick={() => analisarAnuncio()} disabled={carregandoIa} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">{carregandoIa ? "Analisando…" : "Analisar e criar versão melhorada"}</button>
           {iaTexto && <pre className="mt-4 whitespace-pre-wrap rounded bg-navy p-3 text-sm">{iaTexto}</pre>}
           {anunciosSalvos.length > 0 && <div className="mt-4"><h3 className="font-bold">Anúncios analisados</h3>{anunciosSalvos.map((a) => <p key={a.id} className="text-sm text-slate-300">{a.titulo} · {a.diasNoAr} dias no ar · {a.data}</p>)}</div>}
         </section>
@@ -251,7 +314,7 @@ export default function Page() {
               <article key={c.id} className="rounded bg-card p-4">
                 <h3 className="font-bold">{c.nome} {c.conectada ? "✅ Conectada" : "— não conectada"}</h3>
                 <p className="mt-1 text-sm text-slate-300">{c.descricao}</p>
-                {c.id === "meta" && <p className="mt-1 text-sm text-slate-400">Passo a passo: 1. Crie o Gerenciador de Negócios em business.facebook.com. 2. Adicione sua conta de anúncios e sua Página. 3. No app Meta for Developers, crie um app e peça as permissões de anúncios. 4. Cole o token aqui (o token fica só no seu servidor, nunca no código).</p>}
+                {c.id === "meta" && <p className="mt-1 text-sm text-slate-400">Passo a passo: 1. Crie o Gerenciador de Negócios em business.facebook.com. 2. Adicione sua conta de anúncios e sua Página. 3. No app Meta for Developers, crie um app e peça as permissões de anúncios. 4. Cole o token aqui (o token fica só no seu servidor, nunca no código). O mesmo token, guardado como META_ADS_TOKEN nas variáveis da Vercel, liga a busca automática na Biblioteca de Anúncios.</p>}
                 {c.id !== "meta" && <p className="mt-1 text-sm text-slate-400">Passo a passo: 1. Entre no painel da plataforma. 2. Copie a chave de API ou configure o webhook apontando para este site. 3. Cole a chave aqui — ela fica só no seu servidor.</p>}
                 <button onClick={() => setConexoes(conexoes.map((x) => x.id === c.id ? { ...x, conectada: !x.conectada, conta: !x.conectada ? "conta registrada (exemplo)" : undefined } : x))} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">{c.conectada ? "Desconectar" : "Conectar (exemplo)"}</button>
               </article>

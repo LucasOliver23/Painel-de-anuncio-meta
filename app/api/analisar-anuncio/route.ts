@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 
-// "Achar anúncio que vende": a Meta não tem API pública da Biblioteca de Anúncios
-// para buscar por palavra-chave sem token. Por isso o fluxo é:
-// 1. O usuário busca na Biblioteca de Anúncios (link público) e cola aqui o texto
-//    de um anúncio que está no ar há muitos dias (anúncio antigo = provavelmente vende).
-// 2. A IA analisa o que funciona e cria uma versão melhorada, com palavras próprias.
-// Nunca copiar o original: pode dar bloqueio e problema de direito autoral.
+// "Achar anúncio que vende": o texto pode chegar de dois jeitos —
+// 1. Automático: a rota /api/biblioteca busca na API oficial da Biblioteca de
+//    Anúncios da Meta usando o produto escolhido no Radar (precisa do token
+//    META_ADS_TOKEN no servidor). 2. Manual (alternativa): o usuário busca no
+//    site da Biblioteca e cola aqui o texto de um anúncio que está no ar há
+//    muitos dias (anúncio antigo = provavelmente vende).
+// Depois, a IA analisa o que funciona e cria uma versão melhorada, com palavras
+// próprias. Nunca copiar o original: pode dar bloqueio e problema de direito autoral.
 export async function POST(req: NextRequest) {
   const { diasNoAr, pagina, textoOriginal } = (await req.json()) as {
     diasNoAr?: number;

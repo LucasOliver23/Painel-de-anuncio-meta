@@ -48,6 +48,16 @@ export interface Conexao {
   conta?: string;
 }
 
+export interface AnuncioBiblioteca {
+  id: string;
+  pagina: string;
+  titulo: string;
+  texto: string;
+  diasNoAr: number;
+  plataformas: string[];
+  snapshotUrl?: string;
+}
+
 export interface AnuncioEncontrado {
   id: string;
   titulo: string;

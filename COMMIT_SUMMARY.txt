@@ -1,10 +1,8 @@
-Painel de Anúncios Meta — site independente (Next.js) com login, 5 telas e achar anúncio que vende
+Painel de Anúncios Meta — busca automática na Biblioteca de Anúncios pelo produto do Radar
 
-- Site independente em Next.js 14 + TypeScript + Tailwind: abre no Windows e no celular, sem precisar entrar no Muse; login com Google via Supabase Auth, com modo local quando o Supabase não está configurado
-- 5 telas aprovadas no mockup: Radar de Produtos, Método de Teste Validado, Aprovar Campanha, Resultados e Conexões (Meta, Kiwify, Eduzz, Monetizze, Kirvano)
-- Método de Teste Validado valendo no código: R$ 20/dia, até 3 dias, no máximo R$ 60, 3 criativos A/B/C, corte em R$ 25 sem venda, escala só depois da primeira venda validada; nada sobe sem aprovação
-- Novo: Achar anúncio que vende — busca na Biblioteca de Anúncios da Meta, cola o texto e a IA cria uma versão melhorada com palavras próprias, sem copiar o original, com aprovação antes de usar
-- IA dentro do app via Groq (plano grátis, chave só em .env.local), com as mesmas regras do Thor: aprovar antes de subir, testar pequeno, aprender com erros e acertos no diário
-- Resultados calculam gasto, vendas, lucro e ROAS; sugestões de pausar/escalar só valem com aprovação
-- README em português com como rodar, como publicar grátis na Vercel e o que ainda é exemplo (produtos iniciais, botão Conectar e publicação real na Meta, que precisa de Gerenciador de Negócios + conta de anúncios + autorização oficial)
-- Testes das regras do método (vitest), build e lint verificados localmente
+- Nova rota GET /api/biblioteca: chama a API oficial da Meta (Graph API v21.0 /ads_archive) com search_terms do produto escolhido no Radar, ad_active_status=ACTIVE, ad_reached_countries=['BR'], ad_type=ALL, limite de 10; ordena os anúncios mais antigos primeiro (provavelmente vendem)
+- Token META_ADS_TOKEN só no servidor (.env.local / variáveis da Vercel, tipo Secret); nunca vai para o navegador, o código ou o GitHub; sem token, a rota responde em português o que configurar e o fluxo manual continua
+- Tela "Achar anúncio": botão "Buscar automaticamente na Biblioteca" com o produto do Radar ou nicho digitado; lista página, dias no ar e texto, botão "Usar este anúncio" manda para a IA criar a versão melhorada, sempre com aprovação antes de usar
+- Erros tratados com honestidade: token inválido/vencido (401), limite da Meta (429, esperar alguns minutos), lista vazia e cobertura limitada da API — a API só devolve certos anúncios (principalmente Reino Unido / União Europeia e causas sociais), então anúncio comercial do Brasil pode não aparecer e o fluxo manual segue como alternativa
+- README em português com o passo a passo do token (confirmar identidade na Meta, app no Meta for Developers, token de longa duração de cerca de 60 dias) e os limites da API; .env.example com META_ADS_TOKEN
+- Testes novos em tests/biblioteca.test.ts (dias no ar, mapeamento, ordenação, URL da API sem token na URL); build, lint e testes verificados localmente — o teste de ponta a ponta com token real da Meta ainda precisa ser feito pelo Lucas

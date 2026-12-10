@@ -32,7 +32,7 @@ export async function POST(req: Request) {
           { content: SYSTEM, role: "system" },
           { content: prompt, role: "user" },
         ],
-        model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
+        model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
         temperature: 0.7,
       }),
       headers: {

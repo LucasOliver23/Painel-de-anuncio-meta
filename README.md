@@ -41,7 +41,7 @@ npm test                     # testes das regras do método, da validação da M
 | `NEXT_PUBLIC_SUPABASE_URL` | Endereço do projeto Supabase |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Chave pública do Supabase |
 | `GROQ_API_KEY` | IA dentro do app (Groq, plano grátis primeiro) |
-| `GROQ_MODEL` | Modelo da Groq (padrão: `llama-3.1-8b-instant`) |
+| `GROQ_MODEL` | Modelo da Groq (padrão: `openai/gpt-oss-20b`) |
 | `META_ADS_TOKEN` | Busca automática na Biblioteca de Anúncios e validação da Meta (token de usuário da Meta, só no servidor) |
 | `META_ADS_ACCOUNT_ID` | ID da conta de anúncios da Meta (só o número, sem "act_") — sem ele, o painel valida o token mas não sabe de qual conta subir a campanha |
 | `SUPABASE_SERVICE_ROLE_KEY` | Guardar as vendas dos webhooks no Supabase (só no servidor, nunca no navegador) — sem ela, as vendas ficam só na memória e somem no redeploy |

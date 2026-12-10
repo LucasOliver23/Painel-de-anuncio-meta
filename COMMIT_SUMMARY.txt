@@ -1,11 +1,9 @@
-Painel de Anúncios Meta — correção da IA da Groq (diagnóstico do erro real)
+Painel de Anúncios Meta — correção do modelo da Groq (os dois Llama foram aposentados)
 
-- Rota /api/ai agora devolve o erro real da Groq (código e mensagem) em vez de só "A IA não respondeu. Confira a chave GROQ_API_KEY."
-  - 401 = chave inválida ou revogada: criar uma nova em console.groq.com > API Keys
-  - 400 = modelo não encontrado ou pedido inválido: conferir GROQ_MODEL
-  - 429 = limite da Groq atingido: aguardar e tentar de novo
-- Modelo padrão trocado de llama-3.3-70b-versatile para llama-3.1-8b-instant (em app/api/ai/route.ts, .env.example e README.md). Se GROQ_MODEL estiver definido na Vercel, ele continua valendo — conferir se está exatamente llama-3.1-8b-instant, sem espaços.
+- Os dois modelos Llama foram desligados pela Groq em 16/08/2026 para contas gratuitas/desenvolvedor: llama-3.3-70b-versatile e llama-3.1-8b-instant. Por isso a IA devolvia Groq 404 "model does not exist".
+- Modelo padrão trocado para openai/gpt-oss-20b, o substituto oficial indicado pela Groq para o llama-3.1-8b-instant (em app/api/ai/route.ts, .env.example e README.md).
+- A rota /api/ai continua devolvendo o erro real da Groq (código e mensagem) para diagnosticar chave/modelo/limite.
 - Nada muda em Meta, Google Ads, webhooks, Radar ou Resultados.
 
 Testado: npm test 43/43 passou, npm run build passou.
-Depois de subir: Redeploy na Vercel e testar a IA no site de produção https://painel-meta-swart.vercel.app — a mensagem de erro agora vai dizer o motivo exato.
+Depois de subir: na Vercel, mudar GROQ_MODEL para exatamente openai/gpt-oss-20b, Redeploy, e testar a IA no site de produção https://painel-meta-swart.vercel.app

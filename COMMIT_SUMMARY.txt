@@ -6,3 +6,9 @@ Painel de Anúncios Meta — adicionar produto real no Radar + correção da IA 
 
 Testado: npm test 43/43 passou, lint sem erros, npm run build passou.
 Depois de subir: Redeploy na Vercel, abrir o Radar, rolar até "Adicionar produto real da Kiwify" e preencher com o produto Método Secar em 20 Dias (R$ 97,00, comissão R$ 72,75, link da Página 97,00).
+
+---
+Página de pré-venda AirFryer TURBO (2026-12-10)
+- Nova página /airfryer-turbo no painel, para usar como destino do Google Ads em vez do link direto da Kiwify, que o Google estava bloqueando como site comprometido.
+- Texto honesto, sem promessa de resultado: receitas e orientações para AirFryer, preço R$ 97,00, botão "Ver como funciona" para a página da Kiwify (https://kiwify.app/VUCOmct?afid=qlsKIUum).
+- Depois de subir: Redeploy na Vercel, abrir https://painel-meta-swart.vercel.app/airfryer-turbo para conferir, e no Google Ads trocar a URL final para esse endereço.

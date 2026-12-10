@@ -17,10 +17,19 @@ create table if not exists aprendizados (
   id text primary key, user_id uuid references auth.users,
   tipo text not null, texto text not null, data text not null
 );
+create table if not exists vendas (
+  id text primary key,
+  plataforma text not null, pedido_id text not null, produto text not null,
+  valor numeric not null, comissao numeric not null, data text not null,
+  evento text not null, recebido_em text not null
+);
 create table if not exists conexoes (
   id text primary key, user_id uuid references auth.users,
   nome text not null, conectada boolean default false, conta text
 );
+alter table vendas enable row level security;
+-- Sem política para o usuário comum: só o servidor escreve e lê (a chave
+-- service role passa por cima do RLS). Ninguém pelo navegador vê as vendas.
 alter table produtos enable row level security;
 alter table campanhas enable row level security;
 alter table aprendizados enable row level security;

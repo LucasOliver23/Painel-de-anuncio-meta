@@ -5,9 +5,9 @@ import { REGRAS, custoPorVenda, devePausarCriativo, gastoMaxTeste, lucro, podeEs
 import { APRENDIZADOS_EXEMPLO, CONEXOES_INICIAIS, PRODUTOS_EXEMPLO } from "../lib/seed";
 import { load, save } from "../lib/store";
 import { supabase, supabaseConfigured } from "../lib/supabase";
-import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, Produto } from "../lib/types";
+import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, MetaStatusApi, Produto, VendaReal, WebhookStatusApi } from "../lib/types";
 
-type Aba = "inicio" | "radar" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes";
+type Aba = "inicio" | "radar" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes" | "primeiro-teste";
 const ABAS: { id: Aba; nome: string }[] = [
   { id: "inicio", nome: "Início" },
   { id: "radar", nome: "Radar" },
@@ -16,6 +16,7 @@ const ABAS: { id: Aba; nome: string }[] = [
   { id: "resultados", nome: "Resultados" },
   { id: "metodo", nome: "Método" },
   { id: "conexoes", nome: "Conexões" },
+  { id: "primeiro-teste", nome: "Primeiro teste" },
 ];
 
 const BRL = (v: number) => v.toLocaleString("pt-BR", { currency: "BRL", style: "currency" });
@@ -26,7 +27,7 @@ export default function Page() {
   const [produtos, setProdutos] = useState<Produto[]>(() => load("produtos", PRODUTOS_EXEMPLO));
   const [campanhas, setCampanhas] = useState<Campanha[]>(() => load("campanhas", []));
   const [aprendizados, setAprendizados] = useState<Aprendizado[]>(() => load("aprendizados", APRENDIZADOS_EXEMPLO));
-  const [conexoes, setConexoes] = useState<Conexao[]>(() => load("conexoes", CONEXOES_INICIAIS));
+  const [conexoes] = useState<Conexao[]>(() => load("conexoes", CONEXOES_INICIAIS));
   const [produtoSel, setProdutoSel] = useState<Produto | null>(null);
   const [orcamento, setOrcamento] = useState<number>(REGRAS.orcamentoDia);
   const [mensagem, setMensagem] = useState("");
@@ -42,6 +43,14 @@ export default function Page() {
   const [buscandoBib, setBuscandoBib] = useState(false);
   const [erroBib, setErroBib] = useState("");
   const [avisoBib, setAvisoBib] = useState("");
+  // Status REAL, vindo do servidor — nada aqui é "exemplo": a Meta é
+  // validada na Graph API e cada plataforma só conta como conectada depois
+  // que uma venda chega de verdade pelo webhook.
+  const [metaStatus, setMetaStatus] = useState<MetaStatusApi | null>(null);
+  const [webhookStatus, setWebhookStatus] = useState<Record<string, WebhookStatusApi>>({});
+  const [vendasReais, setVendasReais] = useState<VendaReal[]>([]);
+  const [vendasPersistindo, setVendasPersistindo] = useState(false);
+  const [carregandoStatus, setCarregandoStatus] = useState(false);
 
   useEffect(() => { save("produtos", produtos); }, [produtos]);
   useEffect(() => { save("campanhas", campanhas); }, [campanhas]);
@@ -54,6 +63,30 @@ export default function Page() {
       if (data.user?.email) setUsuario(data.user.email);
     });
   }, []);
+
+  async function verificarConexoes() {
+    setCarregandoStatus(true);
+    try {
+      const m = await fetch("/api/meta/status").then((r) => r.json()).catch(() => null);
+      if (m) setMetaStatus(m as MetaStatusApi);
+      const plats = ["kiwify", "eduzz", "monetizze", "kirvano"];
+      const novo: Record<string, WebhookStatusApi> = {};
+      for (const p of plats) {
+        const d = await fetch(`/api/webhooks/${p}`).then((r) => r.json()).catch(() => null);
+        if (d && d.plataforma) novo[p] = d as WebhookStatusApi;
+      }
+      setWebhookStatus(novo);
+      const v = await fetch(`/api/vendas?gasto=${totais.gasto}`).then((r) => r.json()).catch(() => null);
+      if (v) { setVendasReais(v.vendas || []); setVendasPersistindo(Boolean(v.persistindo)); }
+    } catch { /* mantém o último status conhecido */ }
+    setCarregandoStatus(false);
+  }
+
+  // Verifica de verdade sempre que abre Conexões, Resultados ou Primeiro teste.
+  useEffect(() => {
+    if (aba === "conexoes" || aba === "resultados" || aba === "primeiro-teste" || aba === "aprovar") void verificarConexoes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aba]);
 
   const totais = useMemo(() => {
     let gasto = 0, receita = 0, vendas = 0;
@@ -82,12 +115,19 @@ export default function Page() {
     setMensagem("Campanha montada como TESTE. Nada sobe sem você aprovar abaixo.");
   }
 
-  function aprovarCampanha() {
+  async function aprovarCampanha() {
     if (!produtoSel) return;
-    if (!conexoes.find((c) => c.id === "meta")?.conectada) {
-      setMensagem("Atenção: a Meta ainda não está conectada na tela Conexões. A campanha fica salva como teste, mas não sobe de verdade até você autorizar no Gerenciador de Negócios.");
+    // Verifica a Meta DE VERDADE antes de aprovar: nada sobe sem validação.
+    let meta: MetaStatusApi | null = metaStatus;
+    try {
+      meta = (await fetch("/api/meta/status").then((r) => r.json())) as MetaStatusApi;
+      setMetaStatus(meta);
+    } catch { /* usa o último status conhecido */ }
+    const metaOk = meta?.status === "conectada";
+    if (!metaOk) {
+      setMensagem(`Atenção: a Meta NÃO está conectada de verdade (${meta?.mensagem || "verifique na tela Conexões"}). A campanha fica salva como TESTE e não sobe — nenhum dinheiro é gasto. Conecte a Meta de verdade para publicar.`);
     } else {
-      setMensagem("Campanha aprovada! O teste começou: R$ 20/dia, até 3 dias, 3 criativos.");
+      setMensagem(`Campanha aprovada e Meta conectada (${meta?.contaNome || meta?.contaId}). O teste começa: R$ 20/dia, até 3 dias, 3 criativos. Atenção: a publicação automática pela API da Meta ainda não está ligada — crie esta campanha no Gerenciador de Anúncios com os mesmos dados (produto, público e criativos) ou aguarde a próxima etapa. Nenhum valor é cobrado pelo painel.`);
     }
     const nova: Campanha = {
       aprovada: true, criadaEm: new Date().toLocaleDateString("pt-BR"), criativos: ["A", "B", "C"].map((n) => ({ cliques: 0, gasto: 0, id: `${Date.now()}-${n}`, nome: n, texto: `Criativo ${n} — ${produtoSel.nome}`, vendas: 0 })),
@@ -253,14 +293,20 @@ export default function Page() {
       {aba === "aprovar" && (
         <section className="mt-6 rounded bg-card p-4">
           <h2 className="text-xl font-bold">Aprovar campanha</h2>
+          {metaStatus && (
+            <p className={`mt-2 rounded p-3 text-sm ${metaStatus.status === "conectada" ? "bg-green/20 text-green-200" : "bg-yellow-900/50 text-yellow-200"}`}>
+              Meta: {metaStatus.status === "conectada" ? `conectada de verdade — ${metaStatus.contaNome || metaStatus.contaId}` : metaStatus.mensagem}
+            </p>
+          )}
           {!produtoSel ? <p className="mt-2 text-slate-300">Escolha um produto no Radar primeiro, ou analise um anúncio na aba Achar anúncio.</p> : (
             <>
               <p className="mt-2">Produto: <b>{produtoSel.nome}</b> · Comissão {BRL(produtoSel.comissao)} por venda</p>
               <p className="mt-1 text-sm text-yellow-200">Começa como TESTE: R$ {orcamento}/dia, até 3 dias, 3 criativos A/B/C. Corte: pausa quem gastar R$ 25 sem vender.</p>
+              <p className="mt-1 text-sm text-slate-300">Nada é publicado e nenhum dinheiro é gasto sem a sua aprovação aqui — e a publicação real só acontece com a Meta validada na tela Conexões.</p>
               <label className="mt-4 block text-sm">Orçamento por dia: R$ {orcamento}</label>
               <input type="range" min={10} max={100} step={5} value={orcamento} onChange={(e) => setOrcamento(Number(e.target.value))} className="w-full" />
               <div className="mt-2 flex gap-2"><button onClick={() => chamarIa(`Crie 3 criativos (A, B e C) para vender ${produtoSel.nome}, nicho ${produtoSel.nicho}, preço ${BRL(produtoSel.preco)}. Português simples, sem promessa de resultado rápido.`)} className="rounded border border-green px-4 py-2 text-green">Pedir 3 criativos à IA</button>
-              <button onClick={aprovarCampanha} className="rounded bg-green px-4 py-2 font-bold text-slate-900">Aprovar e subir a campanha</button></div>
+              <button onClick={() => void aprovarCampanha()} className="rounded bg-green px-4 py-2 font-bold text-slate-900">{metaStatus?.status === "conectada" ? "Aprovar campanha" : "Aprovar e salvar como teste"}</button></div>
               {carregandoIa && <p className="mt-3 text-sm">A IA está escrevendo…</p>}
               {iaTexto && <pre className="mt-3 whitespace-pre-wrap rounded bg-navy p-3 text-sm">{iaTexto}</pre>}
             </>
@@ -287,6 +333,20 @@ export default function Page() {
               ))}
             </article>
           ))}
+          <div className="mt-6 rounded bg-card p-4">
+            <h3 className="font-bold">Vendas de verdade (chegaram por webhook)</h3>
+            {!vendasPersistindo && <p className="mt-1 text-sm text-yellow-200">Atenção: as vendas estão guardadas só na memória do servidor — se o site reiniciar, elas somem. Para guardar de verdade, configure o Supabase com SUPABASE_SERVICE_ROLE_KEY (veja o README).</p>}
+            {vendasReais.length === 0 ? (
+              <p className="mt-2 text-sm text-slate-300">Nenhuma venda chegou ainda. Quando uma venda for aprovada na plataforma, ela aparece aqui sozinha — sem você digitar nada. O lucro real é: comissões recebidas − gasto em anúncios.</p>
+            ) : (
+              <>
+                <p className="mt-2 text-sm">Comissões recebidas: <b>{BRL(vendasReais.reduce((s, v) => s + v.comissao, 0))}</b> · Gasto em anúncios: {BRL(totais.gasto)} · <b>Lucro real: {BRL(vendasReais.reduce((s, v) => s + v.comissao, 0) - totais.gasto)}</b></p>
+                {vendasReais.map((v) => (
+                  <p key={v.id} className="mt-2 text-sm text-slate-300">✅ {v.produto} · {v.plataforma} · {BRL(v.valor)} (comissão {BRL(v.comissao)}) · {v.data} · pedido {v.pedidoId}</p>
+                ))}
+              </>
+            )}
+          </div>
           <div className="mt-6 rounded bg-card p-4"><h3 className="font-bold">Diário de aprendizado da IA</h3><p className="text-sm text-slate-400">Cada erro e acerto registrado aqui influencia a próxima campanha.</p>{aprendizados.map((a) => <p key={a.id} className="mt-2 text-sm">{a.tipo === "erro" ? "❌" : "✅"} {a.texto} <span className="text-slate-500">({a.data})</span></p>)}</div>
         </section>
       )}
@@ -308,19 +368,69 @@ export default function Page() {
 
       {aba === "conexoes" && (
         <section className="mt-6">
-          <p className="rounded bg-yellow-900/50 p-3 text-sm text-yellow-200">Atenção: publicar de verdade na Meta só depois de autorizar no Gerenciador de Negócios, com uma conta de anúncios. Sem isso, as campanhas ficam salvas como teste e não sobem. Nunca digite sua senha do Facebook aqui — a autorização é na página oficial da Meta.</p>
+          <p className="rounded bg-yellow-900/50 p-3 text-sm text-yellow-200">Aqui nada é &quot;exemplo&quot;: a Meta só aparece como conectada depois que o token e a conta de anúncios são validados de verdade na API da Meta, e cada plataforma só aparece como recebendo depois que uma venda chega de verdade pelo webhook. Nunca digite sua senha do Facebook aqui — a autorização é na página oficial da Meta. Tokens e segredos ficam só no servidor (variáveis da Vercel), nunca neste navegador.</p>
+          <button onClick={() => void verificarConexoes()} disabled={carregandoStatus} className="mt-4 rounded bg-green px-4 py-2 font-bold text-slate-900">{carregandoStatus ? "Verificando…" : "Verificar conexões de novo"}</button>
+
+          <article className="mt-4 rounded bg-card p-4">
+            <h3 className="font-bold">Meta / Facebook Ads {metaStatus ? (metaStatus.status === "conectada" ? "✅ Conectada de verdade" : "— não conectada") : "— toque em verificar"}</h3>
+            <p className="mt-1 text-sm text-slate-300">Criar campanhas e ler resultados. Precisa do Gerenciador de Negócios e de uma conta de anúncios.</p>
+            {metaStatus && <p className="mt-2 text-sm text-slate-200">{metaStatus.mensagem}</p>}
+            {metaStatus?.contaNome && <p className="mt-1 text-sm text-slate-400">Conta: {metaStatus.contaNome} ({metaStatus.contaId}) · {metaStatus.contaStatus} · Permissões: {metaStatus.permissoes.join(", ") || "nenhuma listada"}</p>}
+            <p className="mt-2 text-sm text-slate-400">Passo a passo (detalhes no README): 1. Crie o Gerenciador de Negócios em business.facebook.com e adicione sua conta de anúncios e sua Página. 2. No Meta for Developers, crie um app e peça ads_read e ads_management. 3. Gere o token de longa duração. 4. Na Vercel, em Settings → Environment Variables, crie META_ADS_TOKEN (Secret) com o token e META_ADS_ACCOUNT_ID (só o número, sem &quot;act_&quot;) com o ID da conta. 5. Faça Redeploy e toque em &quot;Verificar conexões de novo&quot;.</p>
+          </article>
+
           <div className="mt-4 grid gap-4 md:grid-cols-2">
-            {conexoes.map((c) => (
-              <article key={c.id} className="rounded bg-card p-4">
-                <h3 className="font-bold">{c.nome} {c.conectada ? "✅ Conectada" : "— não conectada"}</h3>
-                <p className="mt-1 text-sm text-slate-300">{c.descricao}</p>
-                {c.id === "meta" && <p className="mt-1 text-sm text-slate-400">Passo a passo: 1. Crie o Gerenciador de Negócios em business.facebook.com. 2. Adicione sua conta de anúncios e sua Página. 3. No app Meta for Developers, crie um app e peça as permissões de anúncios. 4. Cole o token aqui (o token fica só no seu servidor, nunca no código). O mesmo token, guardado como META_ADS_TOKEN nas variáveis da Vercel, liga a busca automática na Biblioteca de Anúncios.</p>}
-                {c.id !== "meta" && <p className="mt-1 text-sm text-slate-400">Passo a passo: 1. Entre no painel da plataforma. 2. Copie a chave de API ou configure o webhook apontando para este site. 3. Cole a chave aqui — ela fica só no seu servidor.</p>}
-                <button onClick={() => setConexoes(conexoes.map((x) => x.id === c.id ? { ...x, conectada: !x.conectada, conta: !x.conectada ? "conta registrada (exemplo)" : undefined } : x))} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">{c.conectada ? "Desconectar" : "Conectar (exemplo)"}</button>
-              </article>
-            ))}
+            {conexoes.filter((c) => c.id !== "meta").map((c) => {
+              const st = webhookStatus[c.id];
+              const recebendo = st?.status === "recebendo";
+              return (
+                <article key={c.id} className="rounded bg-card p-4">
+                  <h3 className="font-bold">{c.nome} {st ? (recebendo ? "✅ Recebendo vendas" : "⏳ Aguardando a primeira venda") : "— toque em verificar"}</h3>
+                  <p className="mt-1 text-sm text-slate-300">{c.descricao}</p>
+                  {st && (
+                    <>
+                      <p className="mt-2 text-sm text-slate-400">Endereço do webhook (cole no painel da {c.nome}):</p>
+                      <p className="mt-1 break-all rounded bg-navy p-2 text-sm text-green">{st.webhookUrl}</p>
+                      <button onClick={() => { void navigator.clipboard?.writeText(st.webhookUrl); setMensagem(`Endereço do webhook da ${c.nome} copiado. Cole no painel da plataforma.`); }} className="mt-2 rounded border border-green px-3 py-1 text-sm text-green">Copiar endereço do webhook</button>
+                      <p className="mt-2 text-sm text-slate-300">{recebendo ? `Vendas recebidas: ${st.totalVendas}${st.ultimaVenda ? ` · última: ${st.ultimaVenda.produto} — ${BRL(st.ultimaVenda.valor)} (comissão ${BRL(st.ultimaVenda.comissao)}) em ${st.ultimaVenda.data}` : ""}` : "Nenhuma venda chegou ainda. Depois de colar o endereço na plataforma, faça uma venda de teste (ou use o botão de teste da plataforma) — a primeira venda muda este cartão para “Recebendo vendas”."}</p>
+                      <p className="mt-1 text-sm text-slate-400">{st.configurado ? "Segredo do webhook configurado no servidor ✅" : "Segredo do webhook ainda não configurado no servidor — as vendas chegam, mas sem conferência de autenticidade. Veja o README."}</p>
+                      <p className="mt-2 text-sm text-slate-400">{st.passoAPasso}</p>
+                    </>
+                  )}
+                </article>
+              );
+            })}
           </div>
-          <p className="mt-4 text-sm text-slate-400">Conectadas: {conexoes.filter((c) => c.conectada).length} de {conexoes.length}. A conexão de verdade (token da Meta e webhooks) é feita na implantação — veja o README.</p>
+          <p className="mt-4 text-sm text-slate-400">O passo a passo completo de cada plataforma, com os nomes das variáveis, está no README. Sem token da Meta e sem webhook, as campanhas ficam salvas como teste.</p>
+        </section>
+      )}
+
+      {aba === "primeiro-teste" && (
+        <section className="mt-6 rounded bg-card p-4">
+          <h2 className="text-xl font-bold">Seu primeiro teste — passo a passo</h2>
+          <p className="mt-1 text-sm text-slate-300">Método de Teste Validado: R$ 20/dia, até 3 dias, no máximo R$ 60, 3 criativos A/B/C, corte em R$ 25 sem venda. Só escala depois da primeira venda validada. Nada é publicado e nenhum dinheiro é gasto sem a sua aprovação na tela Aprovar.</p>
+          {(() => {
+            const kiwifyOk = webhookStatus.kiwify?.status === "recebendo";
+            const passos = [
+              { feito: metaStatus?.status === "conectada", texto: "1. Conectar a Meta de verdade — token + conta de anúncios validados na tela Conexões.", botao: "Ir para Conexões", ir: "conexoes" as Aba },
+              { feito: kiwifyOk, texto: "2. Conectar o webhook da Kiwify — cole o endereço do webhook no painel da Kiwify e aguarde a primeira venda (ou o teste da Kiwify).", botao: "Ir para Conexões", ir: "conexoes" as Aba },
+              { feito: Boolean(produtoSel), texto: "3. Escolher um produto no Radar — é ele que a campanha vai vender.", botao: "Ir para o Radar", ir: "radar" as Aba },
+              { feito: Boolean(produtoSel && iaTexto), texto: "4. A IA monta a campanha — na tela Aprovar, peça os 3 criativos (A, B e C).", botao: "Ir para Aprovar", ir: "aprovar" as Aba },
+              { feito: campanhas.length > 0, texto: "5. Você aprova — só depois da sua aprovação a campanha vale. Sem Meta validada, ela fica salva como teste e não sobe.", botao: "Ir para Aprovar", ir: "aprovar" as Aba },
+              { feito: campanhas.length > 0, texto: "6. Teste salvo — acompanhe gasto e vendas na tela Resultados. O lucro real aparece quando a primeira venda chegar pelo webhook.", botao: "Ir para Resultados", ir: "resultados" as Aba },
+            ];
+            return (
+              <ol className="mt-4 space-y-3">
+                {passos.map((p, i) => (
+                  <li key={i} className="rounded bg-navy p-3">
+                    <p className="text-sm">{p.feito ? "✅" : "⬜"} {p.texto}</p>
+                    {!p.feito && <button onClick={() => setAba(p.ir)} className="mt-2 rounded border border-green px-3 py-1 text-sm text-green">{p.botao}</button>}
+                  </li>
+                ))}
+              </ol>
+            );
+          })()}
+          <button onClick={() => void verificarConexoes()} disabled={carregandoStatus} className="mt-4 rounded bg-green px-4 py-2 font-bold text-slate-900">{carregandoStatus ? "Verificando…" : "Atualizar o passo a passo"}</button>
         </section>
       )}
     </main>

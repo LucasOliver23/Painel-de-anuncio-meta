@@ -23,7 +23,7 @@ npm install
 cp .env.example .env.local   # preencha as chaves
 npm run dev                  # abre em http://localhost:3000
 npm run build                # confere se compila
-npm test                     # testes das regras do método
+npm test                     # testes das regras do método, da validação da Meta, dos webhooks e do lucro real
 ```
 
 ## Publicar de graça na Vercel
@@ -41,15 +41,73 @@ npm test                     # testes das regras do método
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Chave pública do Supabase |
 | `GROQ_API_KEY` | IA dentro do app (Groq, plano grátis primeiro) |
 | `GROQ_MODEL` | Modelo da Groq (padrão: `llama-3.3-70b-versatile`) |
-| `META_ADS_TOKEN` | Busca automática na Biblioteca de Anúncios (token de usuário da Meta, só no servidor) |
+| `META_ADS_TOKEN` | Busca automática na Biblioteca de Anúncios e validação da Meta (token de usuário da Meta, só no servidor) |
+| `META_ADS_ACCOUNT_ID` | ID da conta de anúncios da Meta (só o número, sem "act_") — sem ele, o painel valida o token mas não sabe de qual conta subir a campanha |
+| `SUPABASE_SERVICE_ROLE_KEY` | Guardar as vendas dos webhooks no Supabase (só no servidor, nunca no navegador) — sem ela, as vendas ficam só na memória e somem no redeploy |
+| `KIWIFY_WEBHOOK_SECRET` | Token do webhook da Kiwify (igual ao gerado no painel da Kiwify) |
+| `EDUZZ_WEBHOOK_SECRET` | Chave de origem (origin) do webhook da Eduzz, vista no Órbita |
+| `MONETIZZE_WEBHOOK_SECRET` | Chave única da Monetizze (Ferramentas → Postback) |
+| `KIRVANO_WEBHOOK_SECRET` | Token do webhook da Kirvano (igual ao criado em Integrações → Webhooks) |
 
 Nunca coloque chave real no código nem no GitHub. Só em `.env.local` e nas variáveis da Vercel.
 
 ## O que é de verdade e o que ainda é exemplo
 
 - **De verdade:** telas, login local/Google (com Supabase), regras do método com testes, cálculo de lucro/ROAS, diário de aprendizado, chamada à IA pela Groq quando a chave está configurada.
-- **Exemplo / ainda falta conectar:** os 4 produtos iniciais, o botão "Conectar" das plataformas (marca como conectado, mas não valida o token), e a publicação real na Meta — ela só acontece depois da autorização oficial no Gerenciador de Negócios, com conta de anúncios, app no Meta for Developers e token guardado no servidor. Sem isso, as campanhas ficam salvas como teste.
+- **De verdade (novo):** a tela Conexões verifica a Meta na API oficial e cada plataforma de venda por webhook — nada é "exemplo" ali. A Meta só aparece como conectada depois que o token e a conta de anúncios são validados na Graph API (`GET /api/meta/status`). Kiwify, Eduzz, Monetizze e Kirvano só aparecem como "recebendo vendas" depois que uma venda chega de verdade pelo webhook (`POST /api/webhooks/<plataforma>`). A tela Resultados calcula o lucro real com as comissões recebidas por webhook menos o gasto em anúncios.
+- **Exemplo / ainda falta conectar:** os 4 produtos iniciais do Radar.
+- **Ainda NÃO é publicação automática:** aprovar uma campanha com a Meta validada salva a campanha como teste aprovado e deixa os dados prontos — a criação da campanha dentro do Gerenciador de Anúncios pela API de Marketing da Meta ainda não está ligada. Ou seja: mesmo com a Meta conectada, o painel não sobe a campanha sozinho nem gasta dinheiro; você cria a campanha no Gerenciador com os mesmos dados (produto, público e 3 criativos) até essa próxima etapa existir. Sem a Meta validada, a campanha fica salva só como teste.
 - **Biblioteca de Anúncios:** a busca automática usa a API oficial (`GET graph.facebook.com/v21.0/ads_archive`, com `search_terms`, `ad_active_status=ACTIVE`, `ad_reached_countries=['BR']`, `ad_type=ALL`, limite de 10 por busca). Sem `META_ADS_TOKEN`, ela avisa que não está configurada e o fluxo manual continua: você busca no site da Biblioteca e cola o texto aqui para a IA adaptar.
+
+## Conexões de verdade — o que o Lucas precisa fazer
+
+Nada aqui pede senha do Facebook nem de nenhuma plataforma. Tokens e segredos vão só nas variáveis da Vercel (Settings → Environment Variables, tipo Secret) ou no `.env.local` — nunca no código, nunca no GitHub, nunca no chat. Depois de mudar uma variável na Vercel, faça **Redeploy** e toque em "Verificar conexões de novo" na tela Conexões.
+
+### Meta / Facebook Ads — validar o token e a conta
+
+1. **Gerenciador de Negócios:** em business.facebook.com, crie (ou abra) o seu Gerenciador de Negócios.
+2. **Conta de anúncios e Página:** em Configurações do negócio → Contas de anúncios, anote o ID da conta (só o número, sem "act_"). Adicione também a sua Página do Facebook ao negócio.
+3. **App no Meta for Developers:** em developers.facebook.com → Meus Apps → Criar App (tipo "Outro").
+4. **Permissões:** o token precisa de `ads_read` (ler) e `ads_management` (criar campanhas). Sem `ads_management`, o painel valida o token mas avisa que não dá para criar campanha.
+5. **Token:** gere um token de usuário de longa duração (cerca de 60 dias) no Explorador da Graph API. Token curto dura horas — marque na agenda para renovar.
+6. **Na Vercel:** crie `META_ADS_TOKEN` (Secret) com o token e `META_ADS_ACCOUNT_ID` com o número da conta. Redeploy.
+7. **Confira:** na tela Conexões, toque em "Verificar conexões de novo". O painel chama a Graph API (`/me`, `/me/permissions` e `/act_<id>`) e mostra: conectada / token inválido / falta a conta / falta permissão — com o nome da conta. A tela Aprovar também verifica antes de aprovar: sem Meta validada, a campanha fica salva como teste e não sobe.
+
+### Vendas por webhook — Kiwify, Eduzz, Monetizze e Kirvano
+
+Cada plataforma tem um endereço próprio no site. É ele que você cola no painel da plataforma:
+
+| Plataforma | Endereço do webhook (copiar da tela Conexões) |
+|---|---|
+| Kiwify | `https://painel-meta-swart.vercel.app/api/webhooks/kiwify` |
+| Eduzz | `https://painel-meta-swart.vercel.app/api/webhooks/eduzz` |
+| Monetizze | `https://painel-meta-swart.vercel.app/api/webhooks/monetizze` |
+| Kirvano | `https://painel-meta-swart.vercel.app/api/webhooks/kirvano` |
+
+**Kiwify** — no painel da Kiwify: Apps → Webhooks → Criar webhook. Cole o endereço, escolha os produtos e marque **Compra aprovada**. O token é gerado pela Kiwify na criação do webhook: cole o mesmo valor em `KIWIFY_WEBHOOK_SECRET` na Vercel. Use o botão **Testar Webhook** da Kiwify para mandar um teste. O que o painel lê: `webhook_event_type=order_approved`, `order_id`, `Product.product_name`, `Commissions.charge_amount` e `Commissions.my_commission` (em centavos). Pix gerado, boleto gerado, reembolso e chargeback não contam como venda.
+
+**Eduzz** — no Órbita: Configurações → Webhooks → Nova configuração. Tipo: **Fatura**. Evento: **invoice_paid** (fatura paga). Formato: **JSON**. Cole o endereço. A chave de origem está no Órbita (campo `origin`): cole o mesmo valor em `EDUZZ_WEBHOOK_SECRET` na Vercel. A Eduzz testa a URL na hora — ela só salva se responder 200 (o painel responde 200, inclusive ao evento de teste `ping`). O que o painel lê: `event_name`, `trans_cod`, `trans_status` (3 = paga), `trans_paid`, `trans_value`, `aff_value` (comissão do afiliado), `pro_value` (comissão do produtor), `product_name`. Fatura aguardando pagamento não é venda.
+
+**Monetizze** — no painel da Monetizze: Ferramentas → Postback. Produto: **Todos os produtos**. Tipo: **Webhook (server to server)**. Formato: **JSON**. Cole o endereço e marque só **Finalizada / Aprovada**. Copie a **chave única** e cole o mesmo valor em `MONETIZZE_WEBHOOK_SECRET` na Vercel. O que o painel lê: `codigo_venda`, `codigo_produto`, `venda.valor`, `venda.valorRecebido`, `venda.status`, `id` (único por disparo — a mesma venda nunca conta duas vezes). Atenção: a Monetizze **não envia a comissão separada** — o painel usa `venda.valorRecebido` como "o que entrou para você" e o nome do produto vem como "Produto Monetizze + código", porque o payload não traz o nome.
+
+**Kirvano** — no painel da Kirvano: Integrações → Webhooks → Criar Webhook. Cole o endereço, escolha os produtos e marque **Compra aprovada** (e Reembolso/Chargeback para acompanhar). Crie um **Token** no campo Token e cole o MESMO valor em `KIRVANO_WEBHOOK_SECRET` na Vercel. A Kirvano confere o token no cabeçalho `Security-Token` (não usa HMAC nem Bearer). O que o painel lê: `event=SALE_APPROVED`, `sale_id`, `products[].name`, `fiscal.total_value`, `fiscal.affiliate_commission` / `fiscal.commission` (em reais), `payment.finished_at`. Pix gerado, reembolso, chargeback e devolução (MED) não contam como venda nova.
+
+**Status honesto:** na tela Conexões, cada plataforma mostra **"Aguardando a primeira venda"** até uma venda chegar de verdade, e **"Recebendo vendas"** depois disso, com a última venda e o total. Nenhuma plataforma aparece como conectada antes disso. Se a plataforma mudar um campo ou você quiser testar com outro sistema, o webhook também aceita um payload genérico: `produto`, `valor`, `comissao`, `data`, `pedido`.
+
+**Onde as vendas ficam guardadas:** com o Supabase configurado (`SUPABASE_SERVICE_ROLE_KEY` no servidor + tabela `vendas` do `supabase/schema.sql`), as vendas persistem entre deploys. Sem ele, ficam só na memória do servidor e somem no redeploy — o painel avisa isso na tela Resultados. A mesma venda nunca conta duas vezes (chave plataforma:pedido:evento).
+
+## Seu primeiro teste — passo a passo no painel
+
+A aba **Primeiro teste** guia os 6 passos, marcando o que já está feito de verdade:
+
+1. Conectar a Meta de verdade (token + conta validados).
+2. Conectar o webhook da Kiwify (primeira venda ou teste da Kiwify recebido).
+3. Escolher um produto no Radar.
+4. A IA monta a campanha (3 criativos A, B e C) na tela Aprovar.
+5. Você aprova — sem Meta validada, fica salva como teste e não sobe.
+6. Acompanhar gasto e vendas na tela Resultados — o lucro real aparece quando a primeira venda chegar pelo webhook.
+
+Método de Teste Validado: R$ 20/dia, até 3 dias, no máximo R$ 60, corte em R$ 25 sem venda, escala só depois da primeira venda validada.
 
 ## Busca automática na Biblioteca de Anúncios — o que a API exige e os limites
 

@@ -67,3 +67,40 @@ export interface AnuncioEncontrado {
   versaoMelhorada: string;
   data: string;
 }
+
+/** Status REAL da Meta, vindo de /api/meta/status (Graph API, servidor). */
+export interface MetaStatusApi {
+  status: "conectada" | "token_invalido" | "sem_token" | "sem_conta" | "sem_permissao" | "erro";
+  usuarioNome?: string;
+  contaId?: string;
+  contaNome?: string;
+  contaStatus?: string;
+  permissoes: string[];
+  temAdsRead: boolean;
+  temAdsManagement: boolean;
+  mensagem: string;
+}
+
+/** Status REAL de um webhook, vindo de GET /api/webhooks/<plataforma>. */
+export interface WebhookStatusApi {
+  plataforma: string;
+  status: "aguardando" | "recebendo" | "erro";
+  configurado: boolean;
+  passoAPasso: string;
+  totalVendas: number;
+  ultimaVenda: { comissao: number; data: string; produto: string; valor: number } | null;
+  webhookUrl: string;
+}
+
+/** Venda registrada de verdade por um webhook. */
+export interface VendaReal {
+  id: string;
+  plataforma: string;
+  pedidoId: string;
+  produto: string;
+  valor: number;
+  comissao: number;
+  data: string;
+  evento: string;
+  recebidoEm: string;
+}

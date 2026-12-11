@@ -26,6 +26,7 @@
 //   o Google conectado, nada sobe sem a aprovação dele.
 import type { Produto } from "./types";
 import { REGRAS } from "./rules";
+import { gerarAnuncioGoogle, validarAnuncioGoogle } from "./anuncio-google";
 
 export const GOOGLE_ADS_API_BASE = "https://googleads.googleapis.com/v18";
 export const GOOGLE_ADS_API_VERSAO = "v18";
@@ -181,68 +182,69 @@ export interface GoogleAdsDraft {
   titulos: string[];
   descricoes: string[];
   palavrasChave: string[];
+  palavrasNegativas?: string[];
   status: "rascunho" | "aprovado";
   gasto: number;
   vendas: number;
   criadaEm: string;
 }
 
-function cortar(texto: string, max: number): string {
-  const limpo = texto.replace(/\s+/g, " ").trim();
-  return limpo.length > max ? limpo.slice(0, max - 1).trimEnd() + "…" : limpo;
-}
-
-function palavrasDoProduto(p: Produto): string[] {
-  const base = `${p.nome} ${p.nicho}`.toLowerCase().replace(/[^a-z0-9çãõáéíóúâêô\s-]/gi, " ");
-  const palavras = base.split(/\s+/).filter((w) => w.length > 2);
-  return [...new Set(palavras)];
-}
-
 /** Monta o rascunho a partir de um produto do Radar. Orçamento padrão: R$ 20/dia (Método de Teste Validado). */
 export function montarRascunhoGoogleAds(
   produto: Produto,
-  opcoes?: { landingUrl?: string; orcamentoDia?: number }
+  opcoes?: { landingUrl?: string; orcamentoDia?: number; headline?: string; subheadline?: string }
 ): GoogleAdsDraft {
   const orcamentoDia = opcoes?.orcamentoDia ?? REGRAS.orcamentoDia;
-  const nome = produto.nome;
-  const titulos = [
-    nome,
-    `Compre ${nome}`,
-    `${nome} — Oferta`,
-    `${produto.nicho} — Comece Hoje`,
-    `${nome} por R$ ${produto.preco}`,
-    "Clique e Saiba Mais",
-  ].map((t) => cortar(t, 30));
-  const descricoes = [
-    cortar(`${nome}: passo a passo simples para começar hoje. Clique e veja como funciona.`, 90),
-    cortar(`Nicho ${produto.nicho}. Preço R$ ${produto.preco}. Sem promessa milagrosa — resultado depende de você.`, 90),
-  ];
-  const chaves = palavrasDoProduto(produto);
-  const palavrasChave = [
-    produto.nicho.toLowerCase(),
-    nome.toLowerCase(),
-    ...chaves.slice(0, 6),
-    `comprar ${produto.nicho.toLowerCase()}`,
-    `${produto.nicho.toLowerCase()} online`,
-  ].filter((k, i, arr) => k && arr.indexOf(k) === i);
+  const anuncio = gerarAnuncioGoogle({
+    headline: opcoes?.headline,
+    nicho: produto.nicho,
+    nome: produto.nome,
+    preco: produto.preco,
+    subheadline: opcoes?.subheadline,
+  });
   return {
     criadaEm: new Date().toLocaleDateString("pt-BR"),
-    descricoes,
+    descricoes: anuncio.descricoes,
     gasto: 0,
     id: `g-${Date.now()}`,
     landingUrl: opcoes?.landingUrl || "",
     orcamentoDia,
-    palavrasChave,
+    palavrasChave: anuncio.palavrasChave,
+    palavrasNegativas: anuncio.palavrasNegativas,
     produtoId: produto.id,
-    produtoNome: nome,
+    produtoNome: produto.nome,
     status: "rascunho",
-    titulos,
+    titulos: anuncio.titulos,
     vendas: 0,
   };
 }
 
+/**
+ * Corrige rascunho salvo antigo (título com "…", duplicado, keyword solta)
+ * sem apagar gasto/vendas/status. Usado ao carregar e ao copiar.
+ */
+export function sanitizarRascunhoGoogleAds(r: GoogleAdsDraft): GoogleAdsDraft {
+  const anuncio = validarAnuncioGoogle(
+    {
+      descricoes: r.descricoes || [],
+      palavrasChave: r.palavrasChave || [],
+      palavrasNegativas: r.palavrasNegativas || [],
+      titulos: r.titulos || [],
+    },
+    { nome: r.produtoNome },
+  );
+  return {
+    ...r,
+    descricoes: anuncio.descricoes,
+    palavrasChave: anuncio.palavrasChave,
+    palavrasNegativas: anuncio.palavrasNegativas,
+    titulos: anuncio.titulos,
+  };
+}
+
 /** Texto pronto para copiar e colar na criação da campanha em ads.google.com. */
-export function resumoParaCopiar(r: GoogleAdsDraft): string {
+export function resumoParaCopiar(rascunho: GoogleAdsDraft): string {
+  const r = sanitizarRascunhoGoogleAds(rascunho);
   const linhas = [
     `Campanha Google Ads (Pesquisa) — ${r.produtoNome}`,
     `Orçamento: R$ ${r.orcamentoDia}/dia (teste: até 3 dias, no máximo R$ ${r.orcamentoDia * REGRAS.diasMaxTeste})`,
@@ -254,10 +256,13 @@ export function resumoParaCopiar(r: GoogleAdsDraft): string {
     "Descrições (até 90 caracteres cada):",
     ...r.descricoes.map((t, i) => `${i + 1}. ${t}`),
     "",
-    "Palavras-chave:",
-    ...r.palavrasChave.map((k) => `- ${k}`),
+    "Palavras-chave (correspondência de frase ou exata; evite ampla no teste):",
+    ...r.palavrasChave.map((k) => `- "${k}"`),
     "",
-    "Regra: corte quem gastar R$ 25 sem vender. Escale só depois da primeira venda validada.",
+    "Palavras-chave negativas sugeridas:",
+    ...(r.palavrasNegativas || []).map((k) => `- ${k}`),
+    "",
+    "Regra: Nível A R$ 25 de fumaça — pausar e conferir política/link/clique/CPC, sem concluir que não vende. Escale só depois da primeira venda validada.",
   ];
   return linhas.join("\n");
 }

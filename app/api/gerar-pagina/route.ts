@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({
-    anuncios: anunciosDaPagina(pagina.conteudo, produto),
+    anuncios: anunciosDaPagina(pagina.conteudo, produto, { nicho: pagina.nicho, preco: pagina.preco }),
     aviso: [avisoScraping, avisoIa].filter(Boolean).join(" ") || undefined,
     fonte: pagina.fonte,
     pagina,
@@ -153,7 +153,7 @@ export async function GET(req: NextRequest) {
   if (slug) {
     const pagina = await obterPagina(slugify(slug));
     if (!pagina) return NextResponse.json({ error: "Página não encontrada." }, { status: 404 });
-    return NextResponse.json({ anuncios: anunciosDaPagina(pagina.conteudo, pagina.produto), pagina, persistencia: pagina.persistencia, url: `/p/${pagina.slug}` });
+    return NextResponse.json({ anuncios: anunciosDaPagina(pagina.conteudo, pagina.produto, { nicho: pagina.nicho, preco: pagina.preco }), pagina, persistencia: pagina.persistencia, url: `/p/${pagina.slug}` });
   }
   const paginas = await listarPaginas();
   return NextResponse.json({ paginas, persistencia: persistenciaPaginas() });
@@ -175,7 +175,7 @@ async function editar(req: NextRequest) {
     preco,
     atualizadoEm: new Date().toISOString(),
   });
-  return NextResponse.json({ anuncios: anunciosDaPagina(pagina.conteudo, pagina.produto), fonte: pagina.fonte, pagina, persistencia: pagina.persistencia, url: `/p/${pagina.slug}` });
+  return NextResponse.json({ anuncios: anunciosDaPagina(pagina.conteudo, pagina.produto, { nicho: pagina.nicho, preco: pagina.preco }), fonte: pagina.fonte, pagina, persistencia: pagina.persistencia, url: `/p/${pagina.slug}` });
 }
 
 export const PUT = editar;

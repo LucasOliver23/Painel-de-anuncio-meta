@@ -1,4 +1,5 @@
 // Módulo 2 — Oferta & Página: gerador de página própria (presell).
+import { gerarAnuncioGoogle } from "./anuncio-google";
 // Funções puras: slug, URL, número, template honesto, validação do JSON
 // da IA e remoção de promessas proibidas. Sem API e sem promessa de venda.
 
@@ -196,22 +197,24 @@ export function extrairTextoHtml(html: string, limite = 8000): string {
     .slice(0, limite);
 }
 
-/** Títulos/descrições Google alinhados à headline (≤30 / ≤90). */
-export function anunciosDaPagina(c: ConteudoPresell, produto: string): { titulos: string[]; descricoes: string[] } {
-  const cortar = (t: string, max: number) => {
-    const l = limparPromessas(t).replace(/\s+/g, " ").trim();
-    return l.length > max ? l.slice(0, max - 1).trimEnd() + "…" : l;
+/** Títulos/descrições Google alinhados à headline (≤30 / ≤90, sem "…"). */
+export function anunciosDaPagina(
+  c: ConteudoPresell,
+  produto: string,
+  extras?: { nicho?: string; preco?: number },
+): { titulos: string[]; descricoes: string[]; palavrasChave: string[]; palavrasNegativas: string[] } {
+  const anuncio = gerarAnuncioGoogle({
+    garantiaDias: c.garantia_dias,
+    headline: limparPromessas(c.headline),
+    nicho: extras?.nicho,
+    nome: produto,
+    preco: extras?.preco ?? parseNumero(c.preco_exibido),
+    subheadline: limparPromessas(c.subheadline),
+  });
+  return {
+    descricoes: anuncio.descricoes,
+    palavrasChave: anuncio.palavrasChave,
+    palavrasNegativas: anuncio.palavrasNegativas,
+    titulos: anuncio.titulos,
   };
-  const titulos = [...new Set([
-    cortar(c.headline, 30),
-    cortar(produto, 30),
-    cortar(`Veja Como Funciona`, 30),
-    cortar(`${c.preco_exibido} — Acesso Digital`, 30),
-    cortar("Material Completo Online", 30),
-  ].filter(Boolean))];
-  const descricoes = [...new Set([
-    cortar(c.subheadline, 90),
-    cortar(`${produto}: ${c.preco_exibido}, garantia de ${c.garantia_dias} dias. Veja o que está incluído.`, 90),
-  ].filter(Boolean))];
-  return { titulos, descricoes };
 }

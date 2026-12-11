@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { gastoGoogle, montarRascunhoGoogleAds, resumoParaCopiar, vendasGoogle } from "../lib/google-ads";
+import { gastoGoogle, montarRascunhoGoogleAds, resumoParaCopiar, sanitizarRascunhoGoogleAds, vendasGoogle } from "../lib/google-ads";
+import { formatarAnuncioGoogle, validarTextoIaGoogle } from "../lib/anuncio-google";
 import { REGRAS, custoPorVenda, devePausarCriativo, gastoMaxTeste, lucro, podeEscalar, roas } from "../lib/rules";
 import { APRENDIZADOS_EXEMPLO, CONEXOES_INICIAIS, PRODUTOS_EXEMPLO } from "../lib/seed";
 import { calcularViabilidade, podeAvancarMineracao } from "../lib/mineracao";
@@ -96,7 +97,7 @@ export default function Page() {
   // Google Ads — seção nova, separada da Meta. A Meta continua guardada
   // para depois: nada dela foi mudado.
   const [googleStatus, setGoogleStatus] = useState<GoogleAdsStatusApi | null>(null);
-  const [rascunhosGoogle, setRascunhosGoogle] = useState<GoogleAdsDraft[]>(() => load("rascunhosGoogle", []));
+  const [rascunhosGoogle, setRascunhosGoogle] = useState<GoogleAdsDraft[]>(() => load<GoogleAdsDraft[]>("rascunhosGoogle", []).map(sanitizarRascunhoGoogleAds));
   const [googleProdutoId, setGoogleProdutoId] = useState<string>("");
   const [googleLandingUrl, setGoogleLandingUrl] = useState("");
   const [googleOrcamento, setGoogleOrcamento] = useState<number>(REGRAS.orcamentoDia);
@@ -294,12 +295,13 @@ export default function Page() {
     } catch { setPresellAviso("Falha ao falar com o servidor para excluir a página. Nada foi excluído."); }
   }
 
-  async function chamarIa(prompt: string) {
+  async function chamarIa(prompt: string, transformar?: (texto: string) => string) {
     setCarregandoIa(true); setIaTexto("");
     try {
       const r = await fetch("/api/ai", { body: JSON.stringify({ prompt }), headers: { "Content-Type": "application/json" }, method: "POST" });
       const d = await r.json();
-      setIaTexto(d.texto || d.error || "Sem resposta.");
+      const texto = d.texto || d.error || "Sem resposta.";
+      setIaTexto(transformar && d.texto ? transformar(texto) : texto);
     } catch { setIaTexto("Falha ao falar com a IA. Tente de novo."); }
     setCarregandoIa(false);
   }
@@ -415,7 +417,7 @@ export default function Page() {
     if (cand?.regrasProdutor) setPresellRegras(cand.regrasProdutor);
     setMensagem(`Produto ${p.nome} carregado no Módulo 2. Cole o link de checkout de afiliado e clique em Gerar e Publicar Página Própria.`);
   }
-  function aplicarPaginaGerada(pagina: PaginaPresell, anuncios?: { titulos: string[]; descricoes: string[] }) {
+  function aplicarPaginaGerada(pagina: PaginaPresell, anuncios?: { titulos: string[]; descricoes: string[]; palavrasChave?: string[]; palavrasNegativas?: string[] }) {
     setPaginaGerada(pagina);
     setEditHeadline(pagina.conteudo.headline); setEditSubheadline(pagina.conteudo.subheadline);
     setEditBeneficios(pagina.conteudo.beneficios.map((b) => `${b.titulo} | ${b.descricao}`).join("\n"));
@@ -427,7 +429,7 @@ export default function Page() {
     if (presellProdutoId) setGoogleProdutoId(presellProdutoId);
     if (anuncios) {
       setRascunhosGoogle((rs) => rs.map((r) => r.produtoNome === pagina.produto
-        ? { ...r, landingUrl: urlAbs, titulos: [...new Set([...anuncios.titulos, ...r.titulos])].slice(0, 15), descricoes: [...new Set([...anuncios.descricoes, ...r.descricoes])].slice(0, 4) }
+        ? sanitizarRascunhoGoogleAds({ ...r, landingUrl: urlAbs, titulos: [...anuncios.titulos, ...r.titulos], descricoes: [...anuncios.descricoes, ...r.descricoes], palavrasChave: [...(anuncios.palavrasChave || []), ...r.palavrasChave], palavrasNegativas: anuncios.palavrasNegativas || r.palavrasNegativas })
         : r));
     }
     return urlAbs;
@@ -1055,7 +1057,7 @@ export default function Page() {
             <label className="mt-3 block text-sm">Orçamento por dia: R$ {googleOrcamento}</label>
             <input type="range" min={10} max={100} step={5} value={googleOrcamento} onChange={(e) => setGoogleOrcamento(Number(e.target.value))} className="w-full" />
             <div className="mt-2 flex flex-wrap gap-2">
-              <button onClick={() => { const p = produtos.find((x) => x.id === googleProdutoId) || produtoSel || produtos[0]; if (p) void chamarIa(`Crie títulos curtos (até 30 letras), 2 descrições (até 90 letras) e 10 palavras-chave para uma campanha de Pesquisa do Google Ads vendendo ${p.nome}, nicho ${p.nicho}, preço R$ ${p.preco}. Português simples, sem promessa de resultado rápido.`); }} className="rounded border border-green px-4 py-2 text-green">Pedir títulos e palavras-chave à IA</button>
+              <button onClick={() => { const p = produtos.find((x) => x.id === googleProdutoId) || produtoSel || produtos[0]; if (p) void chamarIa(`Crie um anúncio de Pesquisa do Google Ads para ${p.nome}, nicho ${p.nicho}, preço oficial R$ ${p.preco}. Responda SOMENTE nestas seções, uma linha por item, numerada: "Títulos:" com até 15 títulos, cada um com NO MÁXIMO 30 caracteres, frase completa, sem reticências, sem duplicados; "Descrições:" com até 4 descrições, cada uma com NO MÁXIMO 90 caracteres, frase completa; "Palavras-chave:" com 10 frases de 2 a 5 palavras de intenção de busca (nunca palavra solta, nunca nicho com barra/parênteses); "Negativas:" com grátis, pdf grátis, download, torrent, emprego, vaga. Português simples, sem promessa de prazo/desconto/resultado, sem se passar pelo produtor (afiliado autorizado).`, (texto) => formatarAnuncioGoogle(validarTextoIaGoogle(texto, { nicho: p.nicho, nome: p.nome, preco: p.preco })) + "\n\n(Texto da IA validado pelo painel: título acima de 30, duplicado ou com reticências foi descartado/corrigido e completado com o modelo do painel.)"); }} className="rounded border border-green px-4 py-2 text-green">Pedir títulos e palavras-chave à IA</button>
               <button onClick={montarRascunhoGoogle} className="rounded bg-green px-4 py-2 font-bold text-slate-900">Montar rascunho Google Ads</button>
             </div>
             {carregandoIa && <p className="mt-3 text-sm">A IA está escrevendo…</p>}
@@ -1074,8 +1076,9 @@ export default function Page() {
                   {r.titulos.map((t, i) => <p key={i} className="text-sm text-slate-300">• {t}</p>)}
                   <p className="mt-2 text-sm font-bold">Descrições:</p>
                   {r.descricoes.map((t, i) => <p key={i} className="text-sm text-slate-300">• {t}</p>)}
-                  <p className="mt-2 text-sm font-bold">Palavras-chave:</p>
-                  <p className="text-sm text-slate-300">{r.palavrasChave.join(" · ")}</p>
+                  <p className="mt-2 text-sm font-bold">Palavras-chave (frase ou exata):</p>
+                  <p className="text-sm text-slate-300">{r.palavrasChave.map((k) => `"${k}"`).join(" · ")}</p>
+                  {(r.palavrasNegativas?.length ?? 0) > 0 && (<><p className="mt-2 text-sm font-bold">Negativas sugeridas:</p><p className="text-sm text-slate-300">{r.palavrasNegativas?.join(" · ")}</p></>)}
                   <p className="mt-2 text-sm text-slate-300">Gasto anotado: {BRL(r.gasto)} · Vendas: {r.vendas}</p>
                   <pre className="mt-3 whitespace-pre-wrap rounded bg-navy p-3 text-sm">{resumoParaCopiar(r)}</pre>
                   <div className="mt-3 flex flex-wrap gap-2">

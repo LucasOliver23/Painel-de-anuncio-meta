@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { gastoGoogle, montarRascunhoGoogleAds, normalizarCustomerId, resumoParaCopiar, validarGoogleAds, vendasGoogle } from "../lib/google-ads";
+import { gastoGoogle, montarRascunhoGoogleAds, normalizarCustomerId, resumoParaCopiar, sanitizarRascunhoGoogleAds, validarGoogleAds, vendasGoogle } from "../lib/google-ads";
+import { validarTextoIaGoogle } from "../lib/anuncio-google";
 import type { Produto } from "../lib/types";
 
 function fakeFetch(respostas: Record<string, { ok: boolean; status: number; body: unknown }>, verUrl?: (url: string, init?: { headers?: Record<string, string> }) => void) {
@@ -90,10 +91,92 @@ describe("Rascunho de campanha do Google Ads (só rascunho, nunca publica)", () 
     expect(r.vendas).toBe(0);
   });
 
-  it("palavras-chave vêm do nicho e do nome do produto, sem repetidas", () => {
+  it("palavras-chave são frases de intenção, sem palavra solta nem repetidas", () => {
     const r = montarRascunhoGoogleAds(PRODUTO);
-    expect(r.palavrasChave).toContain("emagrecimento");
+    expect(r.palavrasChave.length).toBeGreaterThan(0);
+    for (const k of r.palavrasChave) {
+      const ps = k.split(" ");
+      expect(ps.length).toBeGreaterThanOrEqual(2);
+      expect(ps.length).toBeLessThanOrEqual(5);
+      expect(k).not.toMatch(/[/()]/);
+    }
     expect(new Set(r.palavrasChave).size).toBe(r.palavrasChave.length);
+    expect(r.palavrasNegativas).toContain("grátis");
+    expect(r.palavrasNegativas).toContain("torrent");
+  });
+
+  it("caso real 350 Cifras: sem truncar, sem duplicar, sem keyword solta", () => {
+    const r = montarRascunhoGoogleAds({
+      comissao: 120.2, id: "cav", motivo: "Validado na Mineração.",
+      nicho: "Música / Instrumentos (Cavaquinho)",
+      nome: "350 Cifras simplificadas para cavaquinho - Modelo Victor Cazzoli",
+      plataforma: "Hotmart", preco: 297,
+    }, { headline: "Cifras simplificadas com vídeos de apoio – material completo para iniciantes", landingUrl: "https://painel-meta-swart.vercel.app/p/350-cifras-cavaquinho" });
+    expect(r.titulos.length).toBeGreaterThanOrEqual(10);
+    expect(r.titulos.length).toBeLessThanOrEqual(15);
+    for (const t of r.titulos) {
+      expect(t.length).toBeLessThanOrEqual(30);
+      expect(t).not.toContain("…");
+      expect(t.toLowerCase()).not.toContain("modelo");
+      expect(t.toLowerCase()).not.toMatch(/\bpara$/);
+    }
+    expect(new Set(r.titulos.map((t) => t.toLowerCase())).size).toBe(r.titulos.length);
+    expect(r.descricoes.length).toBeLessThanOrEqual(4);
+    for (const d of r.descricoes) {
+      expect(d.length).toBeLessThanOrEqual(90);
+      expect(d).not.toContain("…");
+    }
+    const stopwords = ["para", "de", "modelo", "350", "cifras", "cavaquinho"];
+    for (const k of r.palavrasChave) {
+      const ps = k.split(" ");
+      expect(ps.length).toBeGreaterThanOrEqual(2);
+      expect(ps.length).toBeLessThanOrEqual(5);
+      expect(stopwords).not.toContain(k);
+      expect(k).not.toMatch(/[/()]/);
+      expect(k).not.toContain("modelo");
+    }
+    expect(r.palavrasChave.some((k) => k.includes("cavaquinho"))).toBe(true);
+    const texto = resumoParaCopiar(r);
+    expect(texto).not.toContain("…");
+    expect(texto).toContain("correspondência de frase ou exata");
+    expect(texto).toContain("negativas sugeridas");
+  });
+
+  it("resposta ruim da IA é descartada/corrigida e completada pelo fallback", () => {
+    const a = validarTextoIaGoogle([
+      "Títulos:",
+      "1. 350 Cifras simplificadas para…",
+      "2. 350 Cifras simplificadas para…",
+      "3. Aprenda cavaquinho em 7 dias garantido com desconto",
+      "4. Cifras para Cavaquinho",
+      "Descrições:",
+      "1. 350 Cifras simplificadas para cavaquinho - Modelo Victor Cazzoli: passo a passo simples p…",
+      "Palavras-chave:",
+      "- cifras",
+      "- para",
+      "- música / instrumentos (cavaquinho)",
+      "- cifras cavaquinho",
+    ].join("\n"), { nicho: "Música / Instrumentos (Cavaquinho)", nome: "350 Cifras simplificadas para cavaquinho - Modelo Victor Cazzoli", preco: 297 });
+    expect(a.titulos).toContain("Cifras para Cavaquinho");
+    for (const t of a.titulos) { expect(t.length).toBeLessThanOrEqual(30); expect(t).not.toContain("…"); }
+    expect(new Set(a.titulos).size).toBe(a.titulos.length);
+    for (const d of a.descricoes) { expect(d.length).toBeLessThanOrEqual(90); expect(d).not.toContain("…"); }
+    expect(a.palavrasChave).toContain("cifras cavaquinho");
+    for (const k of a.palavrasChave) expect(k.split(" ").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("rascunho antigo salvo com defeito é corrigido sem perder gasto/vendas", () => {
+    const antigo = montarRascunhoGoogleAds(PRODUTO);
+    antigo.titulos = ["350 Cifras simplificadas para…", "350 Cifras simplificadas para…"];
+    antigo.descricoes = ["Descrição truncada com reticências no final da frase para…"];
+    antigo.palavrasChave = ["350", "para", "cifras cavaquinho"];
+    antigo.produtoNome = "350 Cifras simplificadas para cavaquinho - Modelo Victor Cazzoli";
+    antigo.gasto = 25; antigo.vendas = 1;
+    const r = sanitizarRascunhoGoogleAds(antigo);
+    expect(r.gasto).toBe(25);
+    expect(r.vendas).toBe(1);
+    expect(r.titulos.every((t) => t.length <= 30 && !t.includes("…"))).toBe(true);
+    expect(r.palavrasChave.every((k) => k.split(" ").length >= 2)).toBe(true);
   });
 
   it("o texto para copiar tem títulos, descrições, palavras-chave e a regra de corte", () => {
@@ -102,7 +185,7 @@ describe("Rascunho de campanha do Google Ads (só rascunho, nunca publica)", () 
     expect(texto).toContain("Google Ads");
     expect(texto).toContain("R$ 20/dia");
     expect(texto).toContain("https://exemplo.com/ebook");
-    expect(texto).toContain("R$ 25 sem vender");
+    expect(texto).toContain("Nível A R$ 25");
   });
 
   it("gasto e vendas do Google somam só os rascunhos do Google", () => {

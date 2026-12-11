@@ -11,7 +11,8 @@ Regras fixas, nunca quebre:
 3. Corte quem gastar R$ 25 sem vender. Escale só quem vende com custo menor que a comissão.
 4. Nunca prometa resultado rápido, cura ou ganho garantido. Nada de "antes e depois".
 5. Escreva em português simples, frases curtas, sem jargão.
-6. Ao adaptar um anúncio, crie uma versão com suas próprias palavras. Nunca copie o original.`;
+6. Ao adaptar um anúncio, crie uma versão com suas próprias palavras. Nunca copie o original.
+7. Google Ads Pesquisa: no máximo 15 títulos, cada um com NO MÁXIMO 30 caracteres, frases completas, sem reticências, sem duplicados; no máximo 4 descrições, cada uma com NO MÁXIMO 90 caracteres, frases completas; palavras-chave só em frases de 2 a 5 palavras com intenção de busca (nunca palavra solta, nunca "para/de/modelo" sozinhos, nunca nicho com barra ou parênteses); sugira correspondência de frase/exata e negativas básicas (grátis, pdf grátis, download, torrent, emprego, vaga) quando fizer sentido. Sem promessa de prazo, desconto ou resultado. Não se passe pelo produtor: afiliado autorizado.`;
 
 export async function POST(req: Request) {
   const { prompt } = (await req.json()) as { prompt?: string };

@@ -296,3 +296,13 @@ Regras da exclusão:
 - Se o produto excluído estava selecionado na Página própria, no Google Ads, na busca da Biblioteca ou na campanha em aprovação, a seleção é limpa com segurança.
 - Excluir campanha/rascunho também tira o gasto/vendas anotados nele dos totais de Resultados.
 - **Excluir aqui NÃO apaga nada fora do painel**: campanha criada em ads.google.com ou no Gerenciador de Anúncios, produto no marketplace e venda recebida por webhook continuam onde estão. Configurações, checklist do Gate 0, conexões e chaves **não** são apagados por nenhum botão de excluir.
+
+## Qualidade do rascunho Google Ads (correção, 2026-12-11)
+
+O rascunho antigo cortava título/descrição com "…" e quebrava o nome em palavras soltas ("350", "para", "modelo") — isso reprova no Google e queima orçamento. Agora (`lib/anuncio-google.ts`):
+
+- **Títulos:** até 15, cada um ≤30 caracteres, frase completa, sem "…", sem duplicado, sem promessa de prazo/desconto e sem se passar pelo produtor. Nome longo é limpo ("- Modelo X" sai) e encurtado por palavra inteira, nunca terminando em "para/de".
+- **Descrições:** até 4, cada uma ≤90 caracteres, frase completa, com preço oficial quando cabe.
+- **Palavras-chave:** só frases de intenção de 2 a 5 palavras (ex.: `"cifras cavaquinho"`, `"comprar cifras cavaquinho"`), nunca palavra solta/stopword nem nicho cru com barra/parênteses. O texto para copiar sugere **correspondência de frase ou exata** (evitar ampla no teste) e **negativas sugeridas**: grátis, pdf grátis, download, torrent, emprego, vaga.
+- **IA validada:** o prompt e o sistema da IA (`/api/ai`) exigem esses limites; a resposta é validada no painel — título acima de 30, duplicado, truncado ou com promessa é descartado/corrigido e completado com o modelo determinístico do painel, que também alinha os títulos à headline da página própria.
+- **Rascunho antigo salvo** com defeito é corrigido ao carregar e ao copiar, sem perder gasto/vendas/status.

@@ -126,6 +126,7 @@ export interface GoogleAdsDraft {
   titulos: string[];
   descricoes: string[];
   palavrasChave: string[];
+  palavrasNegativas?: string[];
   status: "rascunho" | "aprovado";
   gasto: number;
   vendas: number;

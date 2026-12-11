@@ -39,3 +39,16 @@ create policy "dono ve produtos" on produtos for all using (auth.uid() = user_id
 create policy "dono ve campanhas" on campanhas for all using (auth.uid() = user_id);
 create policy "dono ve aprendizados" on aprendizados for all using (auth.uid() = user_id);
 create policy "dono ve conexoes" on conexoes for all using (auth.uid() = user_id);
+
+-- Módulo 2 — páginas próprias (presell) geradas no painel, sem redeploy.
+-- Só o servidor (service role) lê/escreve; a rota pública /p/[slug] lê no
+-- servidor. Sem política anon: ninguém pelo navegador lista as páginas.
+create table if not exists paginas_presell (
+  slug text primary key,
+  produto text not null, nicho text default '', preco numeric not null,
+  url_original text default '', checkout_url text not null,
+  regras_produtor text default '', conteudo jsonb not null,
+  fonte text default 'template',
+  criado_em text not null, atualizado_em text not null
+);
+alter table paginas_presell enable row level security;

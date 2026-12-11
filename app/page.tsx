@@ -5,16 +5,18 @@ import { gastoGoogle, montarRascunhoGoogleAds, resumoParaCopiar, vendasGoogle } 
 import { REGRAS, custoPorVenda, devePausarCriativo, gastoMaxTeste, lucro, podeEscalar, roas } from "../lib/rules";
 import { APRENDIZADOS_EXEMPLO, CONEXOES_INICIAIS, PRODUTOS_EXEMPLO } from "../lib/seed";
 import { calcularViabilidade, podeAvancarMineracao } from "../lib/mineracao";
+import { parseNumero, sanitizarUrl, slugify, type PaginaPresell } from "../lib/presell";
 import { ITENS_CHECKLIST_GATE0, avisoGate0, checklistsGate0Padrao, infoCanalGate0, normalizarChecklistsGate0, progressoGate0, type CanalGate0, type ChecklistsGate0 } from "../lib/gate0";
 import { load, save } from "../lib/store";
 import { supabase, supabaseConfigured } from "../lib/supabase";
 import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, GoogleAdsDraft, GoogleAdsStatusApi, MetaStatusApi, Produto, ProdutoCandidato, VendaReal, WebhookStatusApi } from "../lib/types";
 
-type Aba = "inicio" | "mineracao" | "radar" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes" | "google-ads" | "primeiro-teste";
+type Aba = "inicio" | "mineracao" | "radar" | "pagina" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes" | "google-ads" | "primeiro-teste";
 const ABAS: { id: Aba; nome: string }[] = [
   { id: "inicio", nome: "Início" },
   { id: "mineracao", nome: "Mineração" },
   { id: "radar", nome: "Radar" },
+  { id: "pagina", nome: "Página própria" },
   { id: "achar", nome: "Achar anúncio" },
   { id: "aprovar", nome: "Aprovar" },
   { id: "resultados", nome: "Resultados" },
@@ -26,12 +28,7 @@ const ABAS: { id: Aba; nome: string }[] = [
 
 const BRL = (v: number) => v.toLocaleString("pt-BR", { currency: "BRL", style: "currency" });
 
-const numeroBR = (v: string): number | undefined => {
-  const t = v.trim().replace(/\./g, "").replace(",", ".");
-  if (!t) return undefined;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : undefined;
-};
+const numeroBR = (v: string): number | undefined => parseNumero(v);
 
 const CANDIDATO_VAZIO: ProdutoCandidato = {
   id: "", nome: "", nicho: "", marketplace: "Kiwify", urlPaginaVendas: "", produtor: "",
@@ -106,6 +103,23 @@ export default function Page() {
   const [candidato, setCandidato] = useState<ProdutoCandidato>(() => load("mineracaoRascunho", CANDIDATO_VAZIO));
   const [candidatos, setCandidatos] = useState<ProdutoCandidato[]>(() => load("mineracaoCandidatos", []));
   // Gate 0 — viabilidade de conta antes da Mineração (checklist salvo neste navegador).
+  // Módulo 2 — Página própria (presell) para Google Ads.
+  const [presellProdutoId, setPresellProdutoId] = useState("");
+  const [presellNome, setPresellNome] = useState("");
+  const [presellNicho, setPresellNicho] = useState("");
+  const [presellPreco, setPresellPreco] = useState("");
+  const [presellUrlOriginal, setPresellUrlOriginal] = useState("");
+  const [presellCheckout, setPresellCheckout] = useState("");
+  const [presellSlug, setPresellSlug] = useState("");
+  const [presellRegras, setPresellRegras] = useState("");
+  const [paginaGerada, setPaginaGerada] = useState<PaginaPresell | null>(() => load("paginaGerada", null));
+  const [presellAviso, setPresellAviso] = useState("");
+  const [gerandoPagina, setGerandoPagina] = useState(false);
+  const [editHeadline, setEditHeadline] = useState("");
+  const [editSubheadline, setEditSubheadline] = useState("");
+  const [editBeneficios, setEditBeneficios] = useState("");
+  const [editPreco, setEditPreco] = useState("");
+  const [editCheckout, setEditCheckout] = useState("");
   const [gate0, setGate0] = useState<ChecklistsGate0>(() => normalizarChecklistsGate0(load("gate0Checklists", checklistsGate0Padrao())));
 
   useEffect(() => { save("produtos", produtos); }, [produtos]);
@@ -117,6 +131,7 @@ export default function Page() {
   useEffect(() => { save("mineracaoRascunho", candidato); }, [candidato]);
   useEffect(() => { save("mineracaoCandidatos", candidatos); }, [candidatos]);
   useEffect(() => { save("gate0Checklists", gate0); }, [gate0]);
+  useEffect(() => { save("paginaGerada", paginaGerada); }, [paginaGerada]);
   useEffect(() => {
     setUsuario(load("usuario", null));
     if (supabase) supabase.auth.getUser().then(({ data }) => {
@@ -182,10 +197,10 @@ export default function Page() {
     setMensagem("Campanha montada como TESTE. Nada sobe sem você aprovar abaixo.");
   }
   function adicionarProduto() {
-    const preco = Number(String(novoPreco).replace(",", "."));
-    const comissao = Number(String(novaComissao).replace(",", "."));
+    const preco = parseNumero(novoPreco) || 0;
+    const comissao = parseNumero(novaComissao) || 0;
     if (!novoNome.trim() || !preco || !comissao) { setMensagem("Preencha nome, preço e comissão do produto."); return; }
-    const novo: Produto = { id: `p-${Date.now()}`, nome: novoNome.trim(), plataforma: "Kiwify", nicho: novoNicho.trim() || "Emagrecimento", preco, comissao, motivo: "Produto real que você escolheu na Kiwify.", exemplo: false, link: novoLink.trim() || undefined };
+    const novo: Produto = { id: `p-${Date.now()}`, nome: novoNome.trim(), plataforma: "Kiwify", nicho: novoNicho.trim() || "Emagrecimento", preco, comissao, motivo: "Produto real que você escolheu na Kiwify.", exemplo: false, link: sanitizarUrl(novoLink) || undefined };
     const lista = [...produtos, novo]; setProdutos(lista); save("produtos", lista);
     setNovoNome(""); setNovoPreco(""); setNovaComissao(""); setNovoLink("");
     setMensagem("Produto adicionado ao Radar. Agora clique em Montar campanha com este produto.");
@@ -220,7 +235,7 @@ export default function Page() {
     const p = produtos.find((x) => x.id === googleProdutoId) || produtoSel || produtos[0];
     if (!p) { setMensagem("Escolha um produto no Radar primeiro."); return; }
     if (!googleLandingUrl.trim()) { setMensagem("Cole o link da página de vendas (onde o cliente cai depois de clicar no anúncio)."); return; }
-    const rascunho = montarRascunhoGoogleAds(p, { landingUrl: googleLandingUrl.trim(), orcamentoDia: googleOrcamento });
+    const rascunho = montarRascunhoGoogleAds(p, { landingUrl: sanitizarUrl(googleLandingUrl), orcamentoDia: googleOrcamento });
     setRascunhosGoogle([rascunho, ...rascunhosGoogle]);
     setMensagem(`Rascunho do Google Ads montado para ${p.nome}. É só um rascunho — nada foi criado no Google e nenhum dinheiro foi gasto. Confira abaixo, aprove se gostar e copie para criar em ads.google.com.`);
   }
@@ -269,16 +284,84 @@ export default function Page() {
     // No Radar a comissão guardada é a LÍQUIDA (depois de reembolso e taxas):
     // assim lucro/ROAS do painel não superestimam o que realmente entra.
     const comissaoLiquida = resultadoMineracao.comissaoLiquida || 0;
-    const plats = ["Kiwify", "Eduzz", "Monetizze", "Kirvano"] as const;
+    const plats = ["Kiwify", "Eduzz", "Monetizze", "Kirvano", "Hotmart"] as const;
     const plataforma = (plats as readonly string[]).includes(candidato.marketplace) ? (candidato.marketplace as Produto["plataforma"]) : "Próprio";
-    const jaExiste = produtos.some((p) => p.nome.toLowerCase() === candidato.nome.trim().toLowerCase() && (p.link || "") === candidato.urlPaginaVendas.trim());
+    const jaExiste = produtos.some((p) => p.nome.toLowerCase() === candidato.nome.trim().toLowerCase() && (p.link || "") === sanitizarUrl(candidato.urlPaginaVendas));
     if (!jaExiste) {
-      const novo: Produto = { id: `p-${Date.now()}`, nome: candidato.nome.trim(), plataforma, nicho: candidato.nicho.trim() || "Sem nicho", preco, comissao: comissaoLiquida, motivo: `Aprovado na Mineração (${candidato.marketplace}${candidato.marketplace === "outro" ? "" : ""}): CPA máximo ${BRL(resultadoMineracao.cpaMaximo || 0)}, CPC máximo ${BRL(resultadoMineracao.cpcMaximo || 0)}, canal do ciclo: ${candidato.plataformaTeste}. Comissão no Radar = líquida (bruta ${BRL(resultadoMineracao.comissaoBruta || 0)}).`, exemplo: false, link: candidato.urlPaginaVendas.trim() || undefined };
+      const novo: Produto = { id: `p-${Date.now()}`, nome: candidato.nome.trim(), plataforma, nicho: candidato.nicho.trim() || "Sem nicho", preco, comissao: comissaoLiquida, motivo: `Aprovado na Mineração (${candidato.marketplace}${candidato.marketplace === "outro" ? "" : ""}): CPA máximo ${BRL(resultadoMineracao.cpaMaximo || 0)}, CPC máximo ${BRL(resultadoMineracao.cpcMaximo || 0)}, canal do ciclo: ${candidato.plataformaTeste}. Comissão no Radar = líquida (bruta ${BRL(resultadoMineracao.comissaoBruta || 0)}).`, exemplo: false, link: sanitizarUrl(candidato.urlPaginaVendas) || undefined };
       const lista = [...produtos, novo]; setProdutos(lista); save("produtos", lista);
     }
     salvarCandidato("aprovado");
     setMensagem(jaExiste ? "Este produto já estava no Radar. Candidato marcado como aprovado na Mineração." : `Produto aprovado e enviado ao Radar: ${candidato.nome.trim()} (comissão líquida ${BRL(comissaoLiquida)}). Próximo módulo é Oferta/Página — ainda não suba campanha direto.`);
     setAba("radar");
+  }
+
+
+  // --- Módulo 2 — Página própria (presell) ---
+  function preencherPresell(p: Produto) {
+    setPresellProdutoId(p.id); setPresellNome(p.nome); setPresellNicho(p.nicho);
+    setPresellPreco(String(p.preco).replace(".", ","));
+    setPresellUrlOriginal(sanitizarUrl(p.link || ""));
+    setPresellSlug(slugify(p.nome));
+    const cand = candidatos.find((c) => c.nome.trim().toLowerCase() === p.nome.trim().toLowerCase());
+    if (cand?.regrasProdutor) setPresellRegras(cand.regrasProdutor);
+    setMensagem(`Produto ${p.nome} carregado no Módulo 2. Cole o link de checkout de afiliado e clique em Gerar e Publicar Página Própria.`);
+  }
+  function aplicarPaginaGerada(pagina: PaginaPresell, anuncios?: { titulos: string[]; descricoes: string[] }) {
+    setPaginaGerada(pagina);
+    setEditHeadline(pagina.conteudo.headline); setEditSubheadline(pagina.conteudo.subheadline);
+    setEditBeneficios(pagina.conteudo.beneficios.map((b) => `${b.titulo} | ${b.descricao}`).join("\n"));
+    setEditPreco(String(pagina.preco).replace(".", ",")); setEditCheckout(pagina.checkoutUrl);
+    const urlAbs = `${window.location.origin}/p/${pagina.slug}`;
+    // Sincronização com o rascunho Google Ads: URL própria vira a URL final
+    // e títulos/descrições dos rascunhos deste produto alinham à headline.
+    setGoogleLandingUrl(urlAbs);
+    if (presellProdutoId) setGoogleProdutoId(presellProdutoId);
+    if (anuncios) {
+      setRascunhosGoogle((rs) => rs.map((r) => r.produtoNome === pagina.produto
+        ? { ...r, landingUrl: urlAbs, titulos: [...new Set([...anuncios.titulos, ...r.titulos])].slice(0, 15), descricoes: [...new Set([...anuncios.descricoes, ...r.descricoes])].slice(0, 4) }
+        : r));
+    }
+    return urlAbs;
+  }
+  async function gerarPaginaPropria() {
+    setGerandoPagina(true); setPresellAviso("");
+    try {
+      const r = await fetch("/api/gerar-pagina", {
+        body: JSON.stringify({
+          produto: presellNome, nicho: presellNicho, preco: presellPreco,
+          urlOriginal: sanitizarUrl(presellUrlOriginal), checkoutUrl: sanitizarUrl(presellCheckout),
+          slug: slugify(presellSlug || presellNome), regrasProdutor: presellRegras, garantiaDias: 7,
+        }),
+        headers: { "Content-Type": "application/json" }, method: "POST",
+      });
+      const d = await r.json();
+      if (!r.ok) { setPresellAviso(d.error || "Não consegui gerar a página."); return; }
+      const urlAbs = aplicarPaginaGerada(d.pagina as PaginaPresell, d.anuncios);
+      setPresellAviso([d.aviso, `Fonte do texto: ${d.fonte}. Persistência: ${d.persistencia === "supabase" ? "Supabase (fica depois do redeploy)" : "só memória do servidor — sem Supabase configurado, a página some no redeploy"}. Confira a página no celular antes de anunciar.`].filter(Boolean).join(" "));
+      setMensagem(`Página própria publicada: ${urlAbs} — já coloquei essa URL como link da campanha na aba Google Ads. Revise o texto antes de anunciar; nada foi publicado no Google nem gasto.`);
+    } catch { setPresellAviso("Falha ao falar com o servidor para gerar a página. Tente de novo."); }
+    setGerandoPagina(false);
+  }
+  async function salvarEdicaoPagina() {
+    if (!paginaGerada) return;
+    const beneficios = editBeneficios.split("\n").map((l) => {
+      const [titulo, ...resto] = l.split("|");
+      return { titulo: (titulo || "").trim(), descricao: resto.join("|").trim() };
+    }).filter((b) => b.titulo && b.descricao);
+    try {
+      const r = await fetch("/api/gerar-pagina", {
+        body: JSON.stringify({
+          slug: paginaGerada.slug, preco: editPreco, checkoutUrl: sanitizarUrl(editCheckout),
+          conteudo: { ...paginaGerada.conteudo, headline: editHeadline, subheadline: editSubheadline, beneficios },
+        }),
+        headers: { "Content-Type": "application/json" }, method: "PUT",
+      });
+      const d = await r.json();
+      if (!r.ok) { setPresellAviso(d.error || "Não consegui salvar a edição."); return; }
+      aplicarPaginaGerada(d.pagina as PaginaPresell, d.anuncios);
+      setMensagem("Página própria atualizada. Abra Visualizar Página e confira no celular antes de anunciar.");
+    } catch { setPresellAviso("Falha ao salvar a edição. Tente de novo."); }
   }
 
   function registrarResultado(campanhaId: string, criativoId: string, gasto: number, vendas: number) {
@@ -418,12 +501,12 @@ export default function Page() {
               <div>
                 <label className="mt-3 block text-sm text-slate-300">Marketplace / plataforma</label>
                 <select value={candidato.marketplace} onChange={(e) => setCand({ marketplace: e.target.value })} className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2">
-                  {["Kiwify", "Eduzz", "Monetizze", "Kirvano", "outro"].map((x) => <option key={x} value={x}>{x}</option>)}
+                  {["Kiwify", "Eduzz", "Monetizze", "Kirvano", "Hotmart", "outro"].map((x) => <option key={x} value={x}>{x}</option>)}
                 </select>
               </div>
               <Campo label="Produtor" value={candidato.produtor} onChange={(v) => setCand({ produtor: v })} />
             </div>
-            <Campo label="URL da página de vendas (seu link de afiliado, página — não checkout, não webhook)" ajuda="Clique e teste: tem que abrir rápido no celular e no PC. Se demorar ou der erro, descarte o produto." value={candidato.urlPaginaVendas} onChange={(v) => setCand({ urlPaginaVendas: v })} placeholder="https://..." />
+            <Campo label="URL da página de vendas (seu link de afiliado, página — não checkout, não webhook)" ajuda="Clique e teste: tem que abrir rápido no celular e no PC. Se demorar ou der erro, descarte o produto." value={candidato.urlPaginaVendas} onChange={(v) => setCand({ urlPaginaVendas: sanitizarUrl(v) })} placeholder="https://..." />
             <Campo label="Order bump / upsell / recorrência (opcional)" ajuda="Anote se existe e quanto soma. Não conte com isso na conta até vender de verdade." value={candidato.bumpUpsell} onChange={(v) => setCand({ bumpUpsell: v })} placeholder="Ex.: bump R$ 19,90" />
 
             <h3 className="mt-5 font-bold">2. A conta (é aqui que o produto morre ou passa)</h3>
@@ -457,7 +540,7 @@ export default function Page() {
             <h3 className="mt-5 font-bold">3. Evidência de demanda (Biblioteca de Anúncios)</h3>
             <p className="text-sm text-slate-400">Anúncio no ar há muitos dias e vários anunciantes na mesma ideia é sinal forte — mas não é prova de venda.</p>
             <div className="grid gap-2 md:grid-cols-2">
-              <Campo label="URL do anúncio na Biblioteca" value={candidato.urlAnuncioBiblioteca} onChange={(v) => setCand({ urlAnuncioBiblioteca: v })} placeholder="https://www.facebook.com/ads/library/..." />
+              <Campo label="URL do anúncio na Biblioteca" value={candidato.urlAnuncioBiblioteca} onChange={(v) => setCand({ urlAnuncioBiblioteca: sanitizarUrl(v) })} placeholder="https://www.facebook.com/ads/library/..." />
               <Campo label="Dias no ar" value={candidato.diasNoAr} onChange={(v) => setCand({ diasNoAr: v })} inputMode="numeric" />
               <Campo label="Nº de versões / anunciantes parecidos" value={candidato.versoesAnunciantes} onChange={(v) => setCand({ versoesAnunciantes: v })} inputMode="numeric" />
             </div>
@@ -520,6 +603,7 @@ export default function Page() {
               {p.exemplo && <p className="text-xs text-yellow-300">Produto de exemplo — troque pelos seus.</p>}
               {p.link && <p className="mt-1 break-all text-xs text-slate-400">Link: {p.link}</p>}
               <button onClick={() => montarCampanha(p)} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">Montar campanha com este produto</button>
+              <button onClick={() => { preencherPresell(p); setAba("pagina"); }} className="ml-2 mt-3 rounded border border-green px-3 py-2 text-sm text-green">Gerar página própria</button>
               <button onClick={() => removerProduto(p.id)} className="ml-2 mt-3 rounded border border-slate-600 px-3 py-2 text-sm text-slate-300">Remover</button>
             </article>
           ))}
@@ -538,10 +622,66 @@ export default function Page() {
             <input value={novaComissao} onChange={(e) => setNovaComissao(e.target.value)} placeholder="72,75" inputMode="decimal" className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" /></div>
           </div>
           <label className="mt-3 block text-sm text-slate-300">Link de afiliado (página de vendas)</label>
-          <input value={novoLink} onChange={(e) => setNovoLink(e.target.value)} placeholder="https://kiwify.app/..." className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
+          <input value={novoLink} onChange={(e) => setNovoLink(sanitizarUrl(e.target.value))} placeholder="https://kiwify.app/..." className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
           <button onClick={adicionarProduto} className="mt-4 rounded bg-green px-4 py-2 font-bold text-slate-900">Adicionar ao Radar</button>
         </section>
         </>
+      )}
+
+
+      {aba === "pagina" && (
+        <section className="mt-6 rounded bg-card p-4">
+          <h2 className="text-xl font-bold">Módulo 2 — Oferta &amp; Página</h2>
+          <h3 className="mt-3 font-bold">Gerar Página Própria para Google Ads</h3>
+          <p className="mt-1 text-sm text-slate-300">Cria uma página sua neste domínio (<b>/p/&lt;slug&gt;</b>) a partir do produto aprovado no Radar, para anunciar no Google Ads sem link direto de afiliado nem domínio compartilhado. Os botões da página levam ao seu checkout de afiliado. Gerar a página não publica campanha nem gasta dinheiro — confira o texto antes de anunciar.</p>
+
+          <label className="mt-4 block text-sm text-slate-300">Produto aprovado do Radar</label>
+          <select value={presellProdutoId} onChange={(e) => { const prod = produtos.find((x) => x.id === e.target.value); if (prod) preencherPresell(prod); else setPresellProdutoId(""); }} className="mt-1 w-full rounded bg-navy p-3">
+            <option value="">Preencher manualmente (ex.: produto novo ainda fora do Radar)</option>
+            {produtos.map((prod) => <option key={prod.id} value={prod.id}>{prod.nome} — {prod.nicho} — {BRL(prod.preco)}</option>)}
+          </select>
+
+          <div className="grid gap-2 md:grid-cols-2">
+            <Campo label="Nome do produto *" value={presellNome} onChange={(v) => { setPresellNome(v); if (!presellSlug) setPresellSlug(slugify(v)); }} placeholder="350 Cifras simplificadas para cavaquinho" />
+            <Campo label="Nicho" value={presellNicho} onChange={setPresellNicho} placeholder="Música / cavaquinho" />
+            <Campo label="Preço oficial tabelado (R$) *" ajuda="Sem desconto por conta própria. Aceita 297,00 ou 297.00." value={presellPreco} onChange={setPresellPreco} placeholder="297,00" inputMode="decimal" />
+            <Campo label="Slug da página (endereço final)" ajuda="Gerado do nome do produto; pode editar. Só letras minúsculas, números e hífen." value={presellSlug} onChange={(v) => setPresellSlug(slugify(v))} placeholder="350-cifras-cavaquinho" />
+          </div>
+          <Campo label="URL da Página Original (Base)" ajuda="Página oficial do produto. O painel lê o texto dela para montar a sua; se bloquear, gera com os dados cadastrados." value={presellUrlOriginal} onChange={(v) => setPresellUrlOriginal(sanitizarUrl(v))} placeholder="https://..." />
+          <Campo label="Link de Checkout de Afiliado (Destino dos Botões CTA) *" ajuda="É para onde o botão da sua página leva. Ex.: link go.hotmart.com do seu afiliado." value={presellCheckout} onChange={(v) => setPresellCheckout(sanitizarUrl(v))} placeholder="https://go.hotmart.com/..." />
+          <label className="mt-3 block text-sm text-slate-300">Regras do Produtor</label>
+          <p className="text-xs text-slate-400">Puxadas da Mineração quando o produto veio de lá. A IA e o modelo honesto obedecem a estas regras.</p>
+          <textarea value={presellRegras} onChange={(e) => setPresellRegras(e.target.value)} rows={4} placeholder="Ex.: apresentar-se como Representante Comercial / Afiliado Autorizado; sem promessas de prazo; sem desconto próprio; preço tabelado oficial." className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
+
+          <button onClick={() => void gerarPaginaPropria()} disabled={gerandoPagina} className="mt-4 rounded bg-green px-5 py-3 font-bold text-slate-900">{gerandoPagina ? "Gerando página…" : "Gerar e Publicar Página Própria"}</button>
+          {presellAviso && <p className="mt-3 rounded bg-yellow-900/50 p-3 text-sm text-yellow-200">{presellAviso}</p>}
+
+          {paginaGerada && (
+            <div className="mt-6 rounded bg-navy p-4">
+              <h3 className="font-bold">URL Final Publicada (pronta para Google Ads)</h3>
+              <p className="mt-1 break-all text-green">{typeof window !== "undefined" ? `${window.location.origin}/p/${paginaGerada.slug}` : `/p/${paginaGerada.slug}`}</p>
+              <p className="mt-1 text-sm text-slate-300">Fonte do texto: {paginaGerada.fonte} · Persistência: {paginaGerada.persistencia === "supabase" ? "Supabase — fica depois do redeploy" : "só memória do servidor — sem Supabase, some no redeploy"}</p>
+              <p className="mt-1 text-sm text-slate-300">Já coloquei essa URL como link da campanha na aba Google Ads e alinhei os títulos/descrições dos rascunhos deste produto com a headline (até 30/90 caracteres).</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/p/${paginaGerada.slug}`).then(() => setMensagem("URL da página própria copiada. Cole como URL final no Google Ads.")).catch(() => setMensagem("Não consegui copiar sozinho. Selecione a URL acima e copie com Ctrl+C."))} className="rounded bg-green px-4 py-2 font-bold text-slate-900">Copiar URL</button>
+                <a href={`/p/${paginaGerada.slug}`} target="_blank" rel="noreferrer" className="rounded border border-green px-4 py-2 text-green">Visualizar Página</a>
+                <button onClick={() => setAba("google-ads")} className="rounded border border-slate-500 px-4 py-2 text-slate-200">Ir para Google Ads</button>
+              </div>
+
+              <h3 className="mt-6 font-bold">Editor Rápido</h3>
+              <p className="text-sm text-slate-400">Ajuste e salve — a página pública atualiza sem redeploy (com Supabase; sem ele, vale enquanto o servidor não reiniciar).</p>
+              <Campo label="Headline" value={editHeadline} onChange={setEditHeadline} />
+              <Campo label="Subheadline" value={editSubheadline} onChange={setEditSubheadline} />
+              <label className="mt-3 block text-sm text-slate-300">Benefícios (um por linha: Título | Descrição)</label>
+              <textarea value={editBeneficios} onChange={(e) => setEditBeneficios(e.target.value)} rows={5} className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
+              <div className="grid gap-2 md:grid-cols-2">
+                <Campo label="Preço exibido (R$)" value={editPreco} onChange={setEditPreco} inputMode="decimal" />
+                <Campo label="Link de checkout de afiliado" value={editCheckout} onChange={(v) => setEditCheckout(sanitizarUrl(v))} />
+              </div>
+              <button onClick={() => void salvarEdicaoPagina()} className="mt-4 rounded border border-green px-4 py-2 text-green">Salvar edição da página</button>
+            </div>
+          )}
+        </section>
       )}
 
       {aba === "achar" && (
@@ -740,7 +880,7 @@ export default function Page() {
               {produtos.map((p) => <option key={p.id} value={p.id}>{p.nome} — {p.nicho}</option>)}
             </select>
             <label className="mt-2 block text-sm text-slate-300">Link da página de vendas (onde o cliente cai depois do clique)</label>
-            <input value={googleLandingUrl} onChange={(e) => setGoogleLandingUrl(e.target.value)} placeholder="https://exemplo.com/pagina-do-produto" className="mt-1 w-full rounded bg-navy p-3" />
+            <input value={googleLandingUrl} onChange={(e) => setGoogleLandingUrl(sanitizarUrl(e.target.value))} placeholder="https://exemplo.com/pagina-do-produto" className="mt-1 w-full rounded bg-navy p-3" />
             <label className="mt-3 block text-sm">Orçamento por dia: R$ {googleOrcamento}</label>
             <input type="range" min={10} max={100} step={5} value={googleOrcamento} onChange={(e) => setGoogleOrcamento(Number(e.target.value))} className="w-full" />
             <div className="mt-2 flex flex-wrap gap-2">

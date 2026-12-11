@@ -213,3 +213,63 @@ O histórico continua: **R$ 20/dia**. O que muda é o significado do corte:
 A calculadora da Mineração mostra os dois níveis em R$, os **dias estimados a R$ 20/dia** para atingir cada um e os **cliques estimados** ao CPC estimado. Exemplo: comissão líquida R$ 45 → Nível A R$ 25 (1,25 dia), Nível B R$ 45–R$ 90 (2,25–4,5 dias). Se o CPC estimado estiver acima do CPC máximo, o painel diz que reprova já no Nível A.
 
 A tela **Método** foi atualizada para os 2 níveis (sem apagar o histórico de R$ 20/dia), e os avisos de pausa em Aprovar/Google Ads/Resultados/Primeiro teste agora dizem "pausar e conferir (Nível A)" em vez de declarar o produto morto com R$ 25.
+
+## Módulo 2 — Oferta & Página: Gerador de Página Própria (presell) para Google Ads (novo, 2026-12-11)
+
+Nova aba **Página própria** (encaixe escolhido: aba própria depois do Radar, porque é o Módulo 2 do método e também dá para preencher manualmente sem depender do card do Radar; no card do Radar há o botão **Gerar página própria** que já preenche o formulário).
+
+Para que serve: anunciar no Google Ads apontando para uma página **sua**, neste domínio (`/p/<slug>`), em vez de link direto de afiliado/domínio compartilhado — que foi o que gerou bloqueios de destino. Os botões da sua página levam ao seu **checkout de afiliado**.
+
+### O que preencher, onde entra e por quê
+
+| Campo | Onde entra | Por quê |
+|---|---|---|
+| Produto aprovado do Radar (ou manual) | Preenche nome/nicho/preço/URL original | Não redigitar o que a Mineração já validou |
+| URL da Página Original (Base) | Servidor lê o texto dela (scraping leve, com timeout) | Extrair entregáveis/bônus/garantia reais; se bloquear, gera com os dados cadastrados e avisa |
+| Link de Checkout de Afiliado | Botões CTA da página pública (`rel="nofollow sponsored"`) | É onde a comissão é marcada; nunca é a URL final do anúncio |
+| Slug | Endereço `/p/<slug>` | URL própria, limpa e sua; gerado do nome, editável |
+| Regras do Produtor | Prompt da IA + validação | Ex.: Representante Comercial/Afiliado Autorizado, sem promessa de prazo, sem desconto próprio, preço tabelado |
+
+Ao clicar **Gerar e Publicar Página Própria**, o painel mostra a **URL final** com **Copiar URL** e **Visualizar Página**, um **Editor Rápido** (headline, subheadline, benefícios, preço, checkout) que salva sem redeploy, e **sincroniza o Google Ads**: a URL própria vira o link da campanha na aba Google Ads e os títulos/descrições dos rascunhos daquele produto são alinhados à headline (título ≤30, descrição ≤90 caracteres). Limite honesto da sincronização: ela vale para o campo de link e para os rascunhos já montados neste navegador; campanha já criada em ads.google.com precisa ser editada lá à mão.
+
+### Como o texto é gerado (a tela sempre diz a fonte)
+
+1. **Gemini** se `GEMINI_API_KEY` estiver na Vercel (modelo `GEMINI_MODEL`, padrão `gemini-2.0-flash`, resposta JSON estruturada);
+2. senão **Groq** já existente (`GROQ_API_KEY`/`GROQ_MODEL=openai/gpt-oss-20b`);
+3. senão **modelo honesto** a partir dos dados cadastrados — e a tela avisa que não é IA.
+
+Em todos os casos o JSON é validado: **preço exibido é sempre o oficial cadastrado** (nunca o que a IA inventar), promessas de prazo/cura/desconto/resultado garantido são removidas, e o rodapé identifica **Representante Comercial / Afiliado Autorizado**. Mesmo assim, **revise a página antes de anunciar** — IA pode errar.
+
+### Persistência sem redeploy (importante)
+
+- **Com Supabase** (`SUPABASE_SERVICE_ROLE_KEY` + `NEXT_PUBLIC_SUPABASE_URL` na Vercel e `supabase/schema.sql` rodado de novo — tabela nova `paginas_presell`, RLS ligada e sem política anon, só o servidor lê/escreve): a página fica guardada e **sobrevive a redeploy**.
+- **Sem Supabase:** a página fica só na **memória do servidor** (igual às vendas de webhook) e **some quando o servidor reinicia/redeploy**. A tela e a API avisam `persistencia: memoria`. Para anunciar de verdade, configure o Supabase antes.
+
+### Página pública `/p/[slug]`
+
+Tema claro profissional, mobile-first, sem bibliotecas pesadas (FAQ com `<details>` nativo): hero com badge/headline/subheadline/CTA verde, “o que você vai receber”, benefícios, oferta com preço oficial + garantia de 7 dias + compra segura + 2º CTA, FAQ e rodapé de compliance com aviso de afiliado e links para `/politica-de-privacidade` e `/termos-de-uso`. Slug inexistente devolve 404 limpo. Não prometemos nota de PageSpeed: a página é leve, mas a velocidade real depende de rede e hospedagem. O Google ainda pode reprovar por política — página própria reduz o bloqueio de destino, não é garantia de aprovação.
+
+### Variáveis na Vercel para este módulo
+
+| Variável | Obrigatória? | Para quê |
+|---|---|---|
+| `GEMINI_API_KEY` | Opcional | IA do gerador (primeira opção). Sem ela, usa Groq ou o modelo honesto |
+| `GEMINI_MODEL` | Opcional | Modelo Gemini (padrão `gemini-2.0-flash`) |
+| `GROQ_API_KEY` / `GROQ_MODEL` | Já existia | IA reserva do gerador |
+| `SUPABASE_SERVICE_ROLE_KEY` + `NEXT_PUBLIC_SUPABASE_URL` | **Recomendada** | Guardar as páginas entre redeploys. Rode `supabase/schema.sql` de novo no SQL Editor para criar `paginas_presell` |
+
+### Passo a passo de teste — 350 Cifras simplificadas para cavaquinho
+
+1. Suba o zip (GitHub Desktop + **Push origin**, ou upload pelo navegador), Redeploy na Vercel e espere **Ready**. Se for usar Supabase, rode `supabase/schema.sql` de novo antes e confira as variáveis.
+2. Abra o painel → aba **Página própria**. Selecione o produto no Radar ou preencha manualmente: nome `350 Cifras simplificadas para cavaquinho - Modelo Victor Cazzoli`, nicho `Música / cavaquinho`, preço `297,00`.
+3. URL da Página Original: `https://cavaquinhoparainiciantes.com.br/pacote-de-cifras-simplificadas-350novo`
+4. Link de Checkout de Afiliado: `https://go.hotmart.com/X108906960B?ap=7100`
+5. Slug: `350-cifras-cavaquinho`. Regras do produtor: apresentar-se como Representante Comercial / Afiliado Autorizado (nunca funcionário/equipe Victor Cazzoli), sem promessas de prazo, sem desconto próprio, preço tabelado R$ 297,00.
+6. Clique **Gerar e Publicar Página Própria**. Confira a fonte do texto e a persistência que a tela mostrar.
+7. Clique **Visualizar Página**, confira no celular: preço R$ 297,00, botão levando ao checkout Hotmart, aviso de afiliado no rodapé, privacidade/termos abrindo.
+8. **Copiar URL** e use `https://<seu-dominio>/p/350-cifras-cavaquinho` como **URL final** da campanha de Pesquisa no Google Ads (a aba Google Ads do painel já recebe essa URL automaticamente). Nada é publicado no Google pelo painel: você cria/confere a campanha em ads.google.com, com orçamento do método em 2 níveis.
+
+### Correções do Módulo 1 incluídas
+
+- Inputs numéricos aceitam **vírgula e ponto** (`0,55` = `0.55`, `297,00` = `297.00`, `1.234,56` também) em preço/comissão/CPC/CVR/reembolso/taxas e no Radar.
+- URLs coladas em markdown (`[url](url)`) são **limpas automaticamente** nos campos de URL da Mineração, Radar, Google Ads e do gerador.

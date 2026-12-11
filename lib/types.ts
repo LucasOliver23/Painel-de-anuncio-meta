@@ -1,4 +1,4 @@
-export type Plataforma = "Kiwify" | "Eduzz" | "Monetizze" | "Kirvano" | "Próprio";
+export type Plataforma = "Kiwify" | "Eduzz" | "Monetizze" | "Kirvano" | "Hotmart" | "Próprio";
 
 export interface Produto {
   id: string;

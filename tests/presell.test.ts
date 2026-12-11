@@ -78,3 +78,21 @@ describe("extrairTextoHtml e anúncios", () => {
     expect(a.titulos.length).toBeGreaterThan(0);
   });
 });
+
+describe("visual da presell (regressão do botão branco)", () => {
+  it("tailwind green é escala com DEFAULT, não string que apaga bg-green-600", async () => {
+    const { readFileSync } = await import("fs");
+    const cfg = readFileSync(new URL("../tailwind.config.ts", import.meta.url), "utf8");
+    expect(cfg).toContain('DEFAULT: "#22c55e"');
+    expect(cfg).toContain('600: "#16a34a"');
+    expect(cfg).not.toMatch(/green:\s*"#22c55e"/);
+  });
+  it("CTA da /p/[slug] tem fundo verde e texto branco inline + rel sponsored", async () => {
+    const { readFileSync } = await import("fs");
+    const page = readFileSync(new URL("../app/p/[slug]/page.tsx", import.meta.url), "utf8");
+    expect(page).toContain('backgroundColor: "#16a34a"');
+    expect(page).toContain('color: "#ffffff"');
+    expect(page).toContain('rel="nofollow sponsored"');
+    expect(page).toContain("Garantir Acesso Agora");
+  });
+});

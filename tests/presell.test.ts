@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  anunciosDaPagina, extrairTextoHtml, limparPromessas, parseNumero,
-  sanitizarUrl, slugify, templatePresell, validarConteudoPresell,
+  anunciosDaPagina, contemPromessaTesteGratuito, extrairTextoHtml, faqParaTexto,
+  limparPromessas, parseNumero, sanitizarFaqPresell, sanitizarUrl, slugify,
+  templatePresell, textoParaFaq, validarConteudoPresell,
 } from "../lib/presell";
 
 const dados = {
@@ -61,6 +62,69 @@ describe("template e validação", () => {
   });
   it("limparPromessas remove cura e resultado garantido", () => {
     expect(limparPromessas("resultado garantido").toLowerCase()).not.toContain("garantido");
+  });
+});
+
+describe("trava: garantia não é teste gratuito", () => {
+  const faqProducao = [
+    { pergunta: "O curso é pago apenas uma vez?", resposta: "Sim, o pagamento é único. Você pode parcelar em até 12 vezes, se desejar." },
+    { pergunta: "Quais dispositivos posso usar?", resposta: "O curso é 100% digital e pode ser acessado em computador, celular ou tablet." },
+    { pergunta: "Quanto tempo terei acesso ao conteúdo?", resposta: "O acesso é vitalício." },
+    // Exatamente o erro que foi para produção em /p/desenhando-sem-dom:
+    { pergunta: "Posso testar antes de comprar?", resposta: "Sim, oferecemos teste gratuito de 7 dias para que você experimente o conteúdo." },
+  ];
+
+  it("reescreve o FAQ de produção para garantia de reembolso", () => {
+    const c = validarConteudoPresell({ faq: faqProducao, garantia_dias: 7 }, dados);
+    const tudo = JSON.stringify(c).toLowerCase();
+    expect(tudo).not.toContain("teste gratuito");
+    expect(tudo).not.toContain("testar antes de comprar");
+    const garantia = c.faq.find((f) => /não gostar/i.test(f.pergunta));
+    expect(garantia).toBeTruthy();
+    expect(garantia!.resposta).toMatch(/reembolso/);
+    expect(garantia!.resposta).toMatch(/7 dias/);
+    expect(c.faq.length).toBe(4); // trocou o item, não apagou o FAQ
+  });
+
+  it("pega as variantes: free trial, grátis por X dias, X dias grátis", () => {
+    for (const resposta of [
+      "Você tem free trial de 7 dias.",
+      "Use grátis por 7 dias e só pague depois.",
+      "São 7 dias grátis para experimentar.",
+      "Período de teste sem pagar por 7 dias.",
+    ]) {
+      expect(contemPromessaTesteGratuito(resposta)).toBe(true);
+      const faq = sanitizarFaqPresell([{ pergunta: "Como funciona?", resposta }], 7);
+      expect(JSON.stringify(faq).toLowerCase()).not.toContain("trial");
+      expect(faq[0].resposta).toMatch(/reembolso/);
+    }
+    // "atualizações gratuitas" é legítimo e não pode cair na trava:
+    expect(contemPromessaTesteGratuito("Atualizações futuras gratuitas, sem custo adicional.")).toBe(false);
+  });
+
+  it("não duplica item de garantia e limpa promessa fora do FAQ", () => {
+    const faq = sanitizarFaqPresell([
+      { pergunta: "E se eu não gostar?", resposta: "Você tem 7 dias de garantia para pedir reembolso." },
+      { pergunta: "Posso testar antes de comprar?", resposta: "Sim, teste gratuito de 7 dias." },
+    ], 7);
+    expect(faq.length).toBe(1);
+    expect(limparPromessas("Comece com teste gratuito de 7 dias hoje").toLowerCase()).not.toContain("teste gratuito");
+    expect(JSON.stringify(templatePresell(dados)).toLowerCase()).not.toContain("teste gratuito");
+  });
+
+  it("Editor Rápido: FAQ texto <-> itens faz ida e volta", () => {
+    const texto = faqParaTexto(faqProducao);
+    expect(texto).toContain("Posso testar antes de comprar? | Sim, oferecemos");
+    expect(textoParaFaq(texto)).toEqual(faqProducao);
+    // Linha sem "|" ou vazia é ignorada, igual aos Benefícios:
+    expect(textoParaFaq("Pergunta? | Resposta\nlinha solta\n\nOutra? | Sim")).toEqual([
+      { pergunta: "Pergunta?", resposta: "Resposta" },
+      { pergunta: "Outra?", resposta: "Sim" },
+    ]);
+    // Edição manual com teste gratuito também é reescrita ao salvar
+    // (a rota PUT passa por validarConteudoPresell):
+    const editado = validarConteudoPresell({ faq: textoParaFaq(texto), garantia_dias: 7 }, dados);
+    expect(JSON.stringify(editado.faq).toLowerCase()).not.toContain("teste gratuito");
   });
 });
 

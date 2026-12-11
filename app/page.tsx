@@ -6,7 +6,7 @@ import { formatarAnuncioGoogle, validarTextoIaGoogle } from "../lib/anuncio-goog
 import { REGRAS, custoPorVenda, devePausarCriativo, gastoMaxTeste, lucro, podeEscalar, roas } from "../lib/rules";
 import { APRENDIZADOS_EXEMPLO, CONEXOES_INICIAIS, PRODUTOS_EXEMPLO } from "../lib/seed";
 import { calcularViabilidade, podeAvancarMineracao } from "../lib/mineracao";
-import { parseNumero, sanitizarUrl, slugify, type PaginaPresell } from "../lib/presell";
+import { faqParaTexto, parseNumero, sanitizarUrl, slugify, textoParaFaq, type PaginaPresell } from "../lib/presell";
 import { ITENS_CHECKLIST_GATE0, avisoGate0, checklistsGate0Padrao, infoCanalGate0, normalizarChecklistsGate0, progressoGate0, type CanalGate0, type ChecklistsGate0 } from "../lib/gate0";
 import { load, save } from "../lib/store";
 import { formularioTemConteudo, removerPorId, removerPorSlug, selecaoAposExcluir } from "../lib/exclusao";
@@ -120,6 +120,7 @@ export default function Page() {
   const [editHeadline, setEditHeadline] = useState("");
   const [editSubheadline, setEditSubheadline] = useState("");
   const [editBeneficios, setEditBeneficios] = useState("");
+  const [editFaq, setEditFaq] = useState(() => faqParaTexto(paginaGerada?.conteudo?.faq || []));
   const [editPreco, setEditPreco] = useState("");
   const [editCheckout, setEditCheckout] = useState("");
   const [paginasSalvas, setPaginasSalvas] = useState<PaginaPresell[]>([]);
@@ -421,6 +422,7 @@ export default function Page() {
     setPaginaGerada(pagina);
     setEditHeadline(pagina.conteudo.headline); setEditSubheadline(pagina.conteudo.subheadline);
     setEditBeneficios(pagina.conteudo.beneficios.map((b) => `${b.titulo} | ${b.descricao}`).join("\n"));
+    setEditFaq(faqParaTexto(pagina.conteudo.faq || []));
     setEditPreco(String(pagina.preco).replace(".", ",")); setEditCheckout(pagina.checkoutUrl);
     const urlAbs = `${window.location.origin}/p/${pagina.slug}`;
     // Sincronização com o rascunho Google Ads: URL própria vira a URL final
@@ -460,11 +462,12 @@ export default function Page() {
       const [titulo, ...resto] = l.split("|");
       return { titulo: (titulo || "").trim(), descricao: resto.join("|").trim() };
     }).filter((b) => b.titulo && b.descricao);
+    const faq = textoParaFaq(editFaq);
     try {
       const r = await fetch("/api/gerar-pagina", {
         body: JSON.stringify({
           slug: paginaGerada.slug, preco: editPreco, checkoutUrl: sanitizarUrl(editCheckout),
-          conteudo: { ...paginaGerada.conteudo, headline: editHeadline, subheadline: editSubheadline, beneficios },
+          conteudo: { ...paginaGerada.conteudo, headline: editHeadline, subheadline: editSubheadline, beneficios, faq },
         }),
         headers: { "Content-Type": "application/json" }, method: "PUT",
       });
@@ -797,6 +800,9 @@ export default function Page() {
               <Campo label="Subheadline" value={editSubheadline} onChange={setEditSubheadline} />
               <label className="mt-3 block text-sm text-slate-300">Benefícios (um por linha: Título | Descrição)</label>
               <textarea value={editBeneficios} onChange={(e) => setEditBeneficios(e.target.value)} rows={5} className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
+              <label className="mt-3 block text-sm text-slate-300">FAQ (um por linha: Pergunta | Resposta)</label>
+              <p className="text-xs text-slate-400">Garantia de 7 dias é reembolso após a compra, não teste gratuito — o painel reescreve esse tipo de promessa ao salvar.</p>
+              <textarea value={editFaq} onChange={(e) => setEditFaq(e.target.value)} rows={5} className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
               <div className="grid gap-2 md:grid-cols-2">
                 <Campo label="Preço exibido (R$)" value={editPreco} onChange={setEditPreco} inputMode="decimal" />
                 <Campo label="Link de checkout de afiliado" value={editCheckout} onChange={(v) => setEditCheckout(sanitizarUrl(v))} />

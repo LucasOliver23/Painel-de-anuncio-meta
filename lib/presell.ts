@@ -80,6 +80,11 @@ const PROMESSAS: { re: RegExp; troca: string }[] = [
   { re: /\b(cura|cure|curar|elimina|elimine)\b[^.!?]{0,30}\b(doença|doenca|dor|diabetes|ansiedade)\b/gi, troca: "conteúdo educativo" },
   { re: /\b(desconto\s+(exclusivo|especial|só\s+hoje|so\s+hoje)|só\s+hoje|so\s+hoje|últimas\s+vagas|ultimas\s+vagas|promoção\s+relâmpago|promocao\s+relampago)\b/gi, troca: "preço oficial tabelado" },
   { re: /\b(funcionário|funcionario|equipe oficial|suporte oficial do produtor)\b/gi, troca: "Representante Comercial / Afiliado Autorizado" },
+  // Garantia de X dias é reembolso após a compra, NUNCA teste gratuito.
+  { re: /\b(teste|período de teste|periodo de teste)\s+(gratuito|grátis|gratis)(\s+de\s+\d+\s*dias?)?\b/gi, troca: "garantia com reembolso conforme as regras da plataforma" },
+  { re: /\bfree\s+trial\b/gi, troca: "garantia com reembolso conforme as regras da plataforma" },
+  { re: /\b(grátis|gratis|gratuito|gratuita)\s+(por|durante)\s+\d+\s*dias?\b/gi, troca: "com garantia de reembolso conforme as regras da plataforma" },
+  { re: /\b\d+\s*dias?\s+(grátis|gratis|gratuitos|gratuitas)\b/gi, troca: "garantia de reembolso conforme as regras da plataforma" },
 ];
 
 export function limparPromessas(texto: string): string {
@@ -90,6 +95,76 @@ export function limparPromessas(texto: string): string {
 
 const txt = (v: unknown, max = 300): string =>
   limparPromessas(String(typeof v === "string" ? v : "")).slice(0, max).trim();
+
+// --- Trava determinística: garantia NÃO é teste gratuito ---
+// A IA já gerou FAQ "Posso testar antes de comprar? / Sim, oferecemos
+// teste gratuito de 7 dias" — errado e perigoso (reclamação + Google).
+// Instrução no prompt/regras não bastou, então o código reescreve.
+const semAcento = (t: string): string =>
+  String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+const TESTE_GRATUITO_RES: RegExp[] = [
+  /\bteste\s+(gratuito|gratis|free)\b/,
+  /\bfree\s+trial\b/,
+  /\btrial\s+(gratuito|gratis)\b/,
+  /\bperiodo\s+de\s+teste\b/,
+  /\b(gratis|gratuito|gratuita)\s+(por|durante)\s+\d+\s*dias?\b/,
+  /\b\d+\s*dias?\s+(gratis|gratuitos|gratuitas|de\s+teste)\b/,
+  /\btestar\s+antes\s+de\s+(comprar|pagar|assinar)\b/,
+  /\bexperimente\s+(gratis|gratuitamente)\b/,
+  /\buse\s+(gratis|gratuitamente)\b/,
+  /\bsem\s+pagar\s+(por|durante)\s+\d+\s*dias?\b/,
+];
+
+export function contemPromessaTesteGratuito(texto: string): boolean {
+  const t = semAcento(texto);
+  return TESTE_GRATUITO_RES.some((re) => re.test(t));
+}
+
+/** FAQ honesto que substitui qualquer promessa de teste gratuito. */
+export function faqGarantiaHonesto(garantiaDias = 7): FaqPresell {
+  const dias = garantiaDias > 0 ? Math.round(garantiaDias) : 7;
+  return {
+    pergunta: "E se eu não gostar?",
+    resposta: `Você se inscreve e tem ${dias} dias de garantia. Se não for para você, pode pedir o reembolso dentro do prazo, conforme as regras da plataforma de vendas.`,
+  };
+}
+
+/**
+ * Reescreve qualquer item de FAQ que prometa teste gratuito pelo item
+ * honesto de garantia/reembolso, sem duplicar se já houver um item de
+ * garantia. Vale para IA, template e edição manual (Editor Rápido).
+ */
+export function sanitizarFaqPresell(faq: FaqPresell[], garantiaDias = 7): FaqPresell[] {
+  const honesto = faqGarantiaHonesto(garantiaDias);
+  const ehGarantia = (f: FaqPresell) =>
+    /nao gostar|garantia|reembolso|devolu/.test(semAcento(f.pergunta));
+  const out: FaqPresell[] = [];
+  for (const item of faq || []) {
+    if (contemPromessaTesteGratuito(`${item.pergunta} ${item.resposta}`)) {
+      if (!out.some(ehGarantia)) out.push(honesto);
+      continue;
+    }
+    if (ehGarantia(item) && out.some(ehGarantia)) continue; // sem duplicar garantia
+    out.push(item);
+  }
+  return out;
+}
+
+/** Editor Rápido: FAQ como texto, um item por linha "Pergunta | Resposta". */
+export function faqParaTexto(faq: FaqPresell[]): string {
+  return (faq || []).map((f) => `${f.pergunta} | ${f.resposta}`).join("\n");
+}
+
+export function textoParaFaq(texto: string): FaqPresell[] {
+  return String(texto || "")
+    .split("\n")
+    .map((l) => {
+      const [pergunta, ...resto] = l.split("|");
+      return { pergunta: (pergunta || "").trim(), resposta: resto.join("|").trim() };
+    })
+    .filter((f) => f.pergunta && f.resposta);
+}
 
 export interface DadosProdutoPresell {
   produto: string;
@@ -127,12 +202,12 @@ export function templatePresell(d: DadosProdutoPresell): ConteudoPresell {
     condicao_pagamento: `${preco} à vista ou parcelado no cartão, conforme as condições da plataforma no checkout.`,
     texto_cta: "Garantir Acesso Agora",
     garantia_dias: garantia,
-    faq: [
+    faq: sanitizarFaqPresell([
       { pergunta: "Como recebo o acesso?", resposta: "Depois da confirmação do pagamento, a plataforma de vendas envia as instruções de acesso para o seu e-mail." },
       { pergunta: "Qual é o formato do material?", resposta: "É um produto digital. Os detalhes de formato estão na página oficial e no checkout da plataforma." },
       { pergunta: "E se eu não gostar?", resposta: `Você tem ${garantia} dias de garantia incondicional pela plataforma para pedir reembolso, conforme as regras dela.` },
       { pergunta: "Quem vende este produto?", resposta: "Esta página é de um Representante Comercial / Afiliado Autorizado. A venda e a entrega são do produtor, processadas pela plataforma indicada no botão de compra." },
-    ],
+    ], garantia),
     aviso_legal_rodape: AVISO_PADRAO,
   };
 }
@@ -152,15 +227,26 @@ export function validarConteudoPresell(bruto: unknown, d: DadosProdutoPresell): 
     .slice(0, 6);
   const recebeRaw = Array.isArray(o.o_que_voce_recebe) ? o.o_que_voce_recebe : [];
   const recebe = recebeRaw.map((x) => txt(x, 200)).filter(Boolean).slice(0, 10);
+  const garantiaRaw = typeof o.garantia_dias === "number" ? o.garantia_dias : parseNumero(String(o.garantia_dias ?? ""));
+  const garantiaDias = garantiaRaw && garantiaRaw > 0 && garantiaRaw <= 90 ? Math.round(garantiaRaw) : base.garantia_dias;
   const faqRaw = Array.isArray(o.faq) ? o.faq : [];
-  const faq = faqRaw
-    .map((f) => {
-      const x = (f || {}) as Record<string, unknown>;
-      return { pergunta: txt(x.pergunta, 160), resposta: txt(x.resposta, 400) };
-    })
+  // Sanitiza no texto BRUTO (antes do txt) para a trava enxergar o
+  // "teste gratuito" como a IA escreveu e trocar o item inteiro.
+  const faq = sanitizarFaqPresell(
+    faqRaw
+      .map((f) => {
+        const x = (f || {}) as Record<string, unknown>;
+        return {
+          pergunta: String(typeof x.pergunta === "string" ? x.pergunta : ""),
+          resposta: String(typeof x.resposta === "string" ? x.resposta : ""),
+        };
+      })
+      .filter((f) => f.pergunta.trim() && f.resposta.trim()),
+    garantiaDias,
+  )
+    .map((f) => ({ pergunta: txt(f.pergunta, 160), resposta: txt(f.resposta, 400) }))
     .filter((f) => f.pergunta && f.resposta)
     .slice(0, 6);
-  const garantiaRaw = typeof o.garantia_dias === "number" ? o.garantia_dias : parseNumero(String(o.garantia_dias ?? ""));
   return {
     titulo_pagina: txt(o.titulo_pagina, 120) || base.titulo_pagina,
     headline: txt(o.headline, 140) || base.headline,
@@ -172,7 +258,7 @@ export function validarConteudoPresell(bruto: unknown, d: DadosProdutoPresell): 
     preco_exibido: base.preco_exibido,
     condicao_pagamento: txt(o.condicao_pagamento, 200) || base.condicao_pagamento,
     texto_cta: txt(o.texto_cta, 40) || base.texto_cta,
-    garantia_dias: garantiaRaw && garantiaRaw > 0 && garantiaRaw <= 90 ? Math.round(garantiaRaw) : base.garantia_dias,
+    garantia_dias: garantiaDias,
     faq: faq.length >= 3 ? faq : base.faq,
     aviso_legal_rodape: (() => {
       const a = txt(o.aviso_legal_rodape, 600);

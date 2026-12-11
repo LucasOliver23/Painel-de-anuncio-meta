@@ -43,6 +43,7 @@ function promptIA(d: DadosProdutoPresell & { checkoutUrl: string }, textoBase: s
     `Preço oficial tabelado: R$ ${d.preco} — não invente desconto, não mude o preço.`,
     `Regras do produtor (obrigatórias): ${d.regrasProdutor || "sem promessas exageradas ou de prazo; identificar-se como Representante Comercial / Afiliado Autorizado; preço tabelado oficial."}`,
     "Proibido: promessa de resultado ou prazo (ex.: aprenda em X dias), cura, desconto por conta própria, se passar por funcionário/equipe do produtor, antes/depois, urgência falsa.",
+    "Garantia de 7 dias (ou outro prazo) é REEMBOLSO após a compra, nunca teste gratuito: proibido escrever 'teste gratuito', 'grátis por X dias', 'free trial', 'testar antes de comprar' ou equivalente em qualquer parte da página, inclusive no FAQ. No FAQ, trate a garantia como reembolso dentro do prazo, conforme as regras da plataforma.",
     "O aviso_legal_rodape deve identificar claramente: Representante Comercial / Afiliado Autorizado, não é o produtor.",
     textoBase
       ? `Texto extraído da página original (use só fatos de entregáveis/bônus/garantia/público; reescreva com palavras próprias, não copie):\n${textoBase.slice(0, 6000)}`

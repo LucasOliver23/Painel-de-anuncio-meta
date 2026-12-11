@@ -2,15 +2,17 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { obterPagina } from "../../../lib/paginas";
+import { sanitizarConteudoPresell } from "../../../lib/presell";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: { slug: string } }): Promise<Metadata> {
   const pagina = await obterPagina(params.slug);
   if (!pagina) return { title: "Página não encontrada" };
+  const c = sanitizarConteudoPresell(pagina.conteudo);
   return {
-    description: pagina.conteudo.subheadline,
-    title: pagina.conteudo.titulo_pagina,
+    description: c.subheadline,
+    title: c.titulo_pagina,
   };
 }
 
@@ -26,7 +28,9 @@ export async function generateMetadata({ params }: { params: { slug: string } })
 export default async function PaginaPresell({ params }: { params: { slug: string } }) {
   const pagina = await obterPagina(params.slug);
   if (!pagina) notFound();
-  const c = pagina.conteudo;
+  // Defesa em profundidade: mesmo página antiga salva no banco antes da
+  // trava nunca exibe "teste gratuito" — a exibição sanitiza sempre.
+  const c = sanitizarConteudoPresell(pagina.conteudo);
   const textoCta = (c.texto_cta || "").trim() || "Garantir Acesso Agora";
 
   const cta = (

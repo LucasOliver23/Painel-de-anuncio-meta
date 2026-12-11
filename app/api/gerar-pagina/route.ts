@@ -141,7 +141,7 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     anuncios: anunciosDaPagina(pagina.conteudo, produto, { nicho: pagina.nicho, preco: pagina.preco }),
-    aviso: [avisoScraping, avisoIa].filter(Boolean).join(" ") || undefined,
+    aviso: [pagina.avisoPersistencia, avisoScraping, avisoIa].filter(Boolean).join(" ") || undefined,
     fonte: pagina.fonte,
     pagina,
     persistencia: pagina.persistencia,
@@ -176,7 +176,7 @@ async function editar(req: NextRequest) {
     preco,
     atualizadoEm: new Date().toISOString(),
   });
-  return NextResponse.json({ anuncios: anunciosDaPagina(pagina.conteudo, pagina.produto, { nicho: pagina.nicho, preco: pagina.preco }), fonte: pagina.fonte, pagina, persistencia: pagina.persistencia, url: `/p/${pagina.slug}` });
+  return NextResponse.json({ anuncios: anunciosDaPagina(pagina.conteudo, pagina.produto, { nicho: pagina.nicho, preco: pagina.preco }), aviso: pagina.avisoPersistencia, fonte: pagina.fonte, pagina, persistencia: pagina.persistencia, url: `/p/${pagina.slug}` });
 }
 
 export const PUT = editar;

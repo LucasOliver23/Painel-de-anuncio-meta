@@ -230,7 +230,7 @@ Para que serve: anunciar no Google Ads apontando para uma página **sua**, neste
 | Slug | Endereço `/p/<slug>` | URL própria, limpa e sua; gerado do nome, editável |
 | Regras do Produtor | Prompt da IA + validação | Ex.: Representante Comercial/Afiliado Autorizado, sem promessa de prazo, sem desconto próprio, preço tabelado |
 
-Ao clicar **Gerar e Publicar Página Própria**, o painel mostra a **URL final** com **Copiar URL** e **Visualizar Página**, um **Editor Rápido** (headline, subheadline, benefícios, preço, checkout) que salva sem redeploy, e **sincroniza o Google Ads**: a URL própria vira o link da campanha na aba Google Ads e os títulos/descrições dos rascunhos daquele produto são alinhados à headline (título ≤30, descrição ≤90 caracteres). Limite honesto da sincronização: ela vale para o campo de link e para os rascunhos já montados neste navegador; campanha já criada em ads.google.com precisa ser editada lá à mão.
+Ao clicar **Gerar e Publicar Página Própria**, o painel mostra a **URL final** com **Copiar URL** e **Visualizar Página**, um **Editor Rápido** (headline, subheadline, benefícios, FAQ, preço, checkout) que salva sem redeploy, e **sincroniza o Google Ads**: a URL própria vira o link da campanha na aba Google Ads e os títulos/descrições dos rascunhos daquele produto são alinhados à headline (título ≤30, descrição ≤90 caracteres). Limite honesto da sincronização: ela vale para o campo de link e para os rascunhos já montados neste navegador; campanha já criada em ads.google.com precisa ser editada lá à mão.
 
 ### Como o texto é gerado (a tela sempre diz a fonte)
 
@@ -239,6 +239,8 @@ Ao clicar **Gerar e Publicar Página Própria**, o painel mostra a **URL final**
 3. senão **modelo honesto** a partir dos dados cadastrados — e a tela avisa que não é IA.
 
 Em todos os casos o JSON é validado: **preço exibido é sempre o oficial cadastrado** (nunca o que a IA inventar), promessas de prazo/cura/desconto/resultado garantido são removidas, e o rodapé identifica **Representante Comercial / Afiliado Autorizado**. Mesmo assim, **revise a página antes de anunciar** — IA pode errar.
+
+> **Garantia não é teste gratuito — trava automática (2026-12-11):** a IA já gerou FAQ prometendo “teste gratuito de 7 dias” (o certo é reembolso após a compra). A correção não depende de você analisar nem corrigir na mão: o código reescreve esse tipo de promessa na **geração**, ao **salvar**, ao **ler do banco** e na **exibição da página pública** — inclusive página antiga já salva, que é auto-corrigida no banco ao ser aberta. Se o Supabase recusar salvar, a tela avisa alto (“ATENÇÃO: não consegui salvar…”) em vez de fingir sucesso. O formulário do gerador (inclusive o checkout) fica salvo no navegador, selecionar o produto traz a página/checkout já salvos, e a lista de páginas salvas tem botão **Editar** que abre o Editor Rápido — regenerar é um clique.
 
 ### Persistência sem redeploy (importante)
 

@@ -6,7 +6,7 @@ import { formatarAnuncioGoogle, validarTextoIaGoogle } from "../lib/anuncio-goog
 import { REGRAS, custoPorVenda, devePausarCriativo, gastoMaxTeste, lucro, podeEscalar, roas } from "../lib/rules";
 import { APRENDIZADOS_EXEMPLO, CONEXOES_INICIAIS, PRODUTOS_EXEMPLO } from "../lib/seed";
 import { calcularViabilidade, podeAvancarMineracao } from "../lib/mineracao";
-import { faqParaTexto, parseNumero, sanitizarUrl, slugify, textoParaFaq, type PaginaPresell } from "../lib/presell";
+import { contemPromessaTesteGratuito, faqParaTexto, parseNumero, sanitizarPaginaPresell, sanitizarUrl, selecionarPaginaSalva, slugify, textoParaFaq, type PaginaPresell } from "../lib/presell";
 import { ITENS_CHECKLIST_GATE0, avisoGate0, checklistsGate0Padrao, infoCanalGate0, normalizarChecklistsGate0, progressoGate0, type CanalGate0, type ChecklistsGate0 } from "../lib/gate0";
 import { load, save } from "../lib/store";
 import { formularioTemConteudo, removerPorId, removerPorSlug, selecaoAposExcluir } from "../lib/exclusao";
@@ -106,23 +106,30 @@ export default function Page() {
   const [candidatos, setCandidatos] = useState<ProdutoCandidato[]>(() => load("mineracaoCandidatos", []));
   // Gate 0 — viabilidade de conta antes da Mineração (checklist salvo neste navegador).
   // Módulo 2 — Página própria (presell) para Google Ads.
-  const [presellProdutoId, setPresellProdutoId] = useState("");
-  const [presellNome, setPresellNome] = useState("");
-  const [presellNicho, setPresellNicho] = useState("");
-  const [presellPreco, setPresellPreco] = useState("");
-  const [presellUrlOriginal, setPresellUrlOriginal] = useState("");
-  const [presellCheckout, setPresellCheckout] = useState("");
-  const [presellSlug, setPresellSlug] = useState("");
-  const [presellRegras, setPresellRegras] = useState("");
-  const [paginaGerada, setPaginaGerada] = useState<PaginaPresell | null>(() => load("paginaGerada", null));
+  // Formulário do gerador PERSISTE no navegador: antes ele voltava vazio ao
+  // reabrir o painel, o checkout sumia, "Gerar" falhava no servidor e a
+  // página velha continuava no ar sem o Lucas perceber o erro.
+  const [presellFormSalvo] = useState(() => load("presellForm", { produtoId: "", nome: "", nicho: "", preco: "", urlOriginal: "", checkout: "", slug: "", regras: "" }));
+  const [presellProdutoId, setPresellProdutoId] = useState(presellFormSalvo.produtoId || "");
+  const [presellNome, setPresellNome] = useState(presellFormSalvo.nome || "");
+  const [presellNicho, setPresellNicho] = useState(presellFormSalvo.nicho || "");
+  const [presellPreco, setPresellPreco] = useState(presellFormSalvo.preco || "");
+  const [presellUrlOriginal, setPresellUrlOriginal] = useState(presellFormSalvo.urlOriginal || "");
+  const [presellCheckout, setPresellCheckout] = useState(presellFormSalvo.checkout || "");
+  const [presellSlug, setPresellSlug] = useState(presellFormSalvo.slug || "");
+  const [presellRegras, setPresellRegras] = useState(presellFormSalvo.regras || "");
+  const [paginaGerada, setPaginaGerada] = useState<PaginaPresell | null>(() => {
+    const salva = load<PaginaPresell | null>("paginaGerada", null);
+    return salva ? sanitizarPaginaPresell(salva) : null;
+  });
   const [presellAviso, setPresellAviso] = useState("");
   const [gerandoPagina, setGerandoPagina] = useState(false);
-  const [editHeadline, setEditHeadline] = useState("");
-  const [editSubheadline, setEditSubheadline] = useState("");
-  const [editBeneficios, setEditBeneficios] = useState("");
+  const [editHeadline, setEditHeadline] = useState(() => paginaGerada?.conteudo?.headline || "");
+  const [editSubheadline, setEditSubheadline] = useState(() => paginaGerada?.conteudo?.subheadline || "");
+  const [editBeneficios, setEditBeneficios] = useState(() => (paginaGerada?.conteudo?.beneficios || []).map((b) => `${b.titulo} | ${b.descricao}`).join("\n"));
   const [editFaq, setEditFaq] = useState(() => faqParaTexto(paginaGerada?.conteudo?.faq || []));
-  const [editPreco, setEditPreco] = useState("");
-  const [editCheckout, setEditCheckout] = useState("");
+  const [editPreco, setEditPreco] = useState(() => (paginaGerada ? String(paginaGerada.preco).replace(".", ",") : ""));
+  const [editCheckout, setEditCheckout] = useState(() => paginaGerada?.checkoutUrl || "");
   const [paginasSalvas, setPaginasSalvas] = useState<PaginaPresell[]>([]);
   const [gate0, setGate0] = useState<ChecklistsGate0>(() => normalizarChecklistsGate0(load("gate0Checklists", checklistsGate0Padrao())));
 
@@ -136,6 +143,9 @@ export default function Page() {
   useEffect(() => { save("mineracaoCandidatos", candidatos); }, [candidatos]);
   useEffect(() => { save("gate0Checklists", gate0); }, [gate0]);
   useEffect(() => { save("paginaGerada", paginaGerada); }, [paginaGerada]);
+  useEffect(() => {
+    save("presellForm", { produtoId: presellProdutoId, nome: presellNome, nicho: presellNicho, preco: presellPreco, urlOriginal: presellUrlOriginal, checkout: presellCheckout, slug: presellSlug, regras: presellRegras });
+  }, [presellProdutoId, presellNome, presellNicho, presellPreco, presellUrlOriginal, presellCheckout, presellSlug, presellRegras]);
   useEffect(() => {
     setUsuario(load("usuario", null));
     if (supabase) supabase.auth.getUser().then(({ data }) => {
@@ -275,8 +285,31 @@ export default function Page() {
   async function carregarPaginasSalvas() {
     try {
       const d = await fetch("/api/gerar-pagina").then((r) => r.json()).catch(() => null);
-      if (d && Array.isArray(d.paginas)) setPaginasSalvas(d.paginas as PaginaPresell[]);
+      if (d && Array.isArray(d.paginas)) {
+        const lista = (d.paginas as PaginaPresell[]).map(sanitizarPaginaPresell);
+        setPaginasSalvas(lista);
+        // Editor Rápido sempre acessível: ao abrir a aba, carrega do servidor
+        // a página do produto/slug do formulário (ou a mais recente) — não
+        // depende mais de gerar na sessão nem do localStorage deste navegador.
+        if (!paginaGerada && lista.length > 0) {
+          const escolhida = selecionarPaginaSalva(lista, presellSlug, presellNome) || lista[0];
+          abrirPaginaSalva(escolhida, false);
+        }
+      }
     } catch { /* mantém a lista atual */ }
+  }
+  // Abre uma página já salva no Editor Rápido e preenche o formulário
+  // (inclusive o checkout, que antes sumia e fazia o "Gerar" falhar).
+  function abrirPaginaSalva(pg: PaginaPresell, avisar = true) {
+    const pagina = sanitizarPaginaPresell(pg);
+    setPresellNome(pagina.produto); setPresellNicho(pagina.nicho);
+    setPresellPreco(String(pagina.preco).replace(".", ","));
+    setPresellUrlOriginal(pagina.urlOriginal || "");
+    setPresellCheckout(pagina.checkoutUrl || "");
+    setPresellSlug(pagina.slug);
+    if (pagina.regrasProdutor) setPresellRegras(pagina.regrasProdutor);
+    aplicarPaginaGerada(pagina);
+    if (avisar) setMensagem(`Página /p/${pagina.slug} aberta no Editor Rápido abaixo. Ajuste e salve, ou clique em Gerar para a IA recriar a página já corrigida.`);
   }
   async function excluirPaginaPropria(slug: string, nomeProduto: string) {
     if (!window.confirm(`Excluir a página publicada /p/${slug} (${nomeProduto})?\n\nATENÇÃO: a página sai do ar de verdade (Supabase/memória). Se algum anúncio no Google Ads aponta para essa URL, ele vai cair em página não encontrada — pause o anúncio ou troque a URL final antes.\n\nNão tem desfazer.`)) return;
@@ -416,9 +449,21 @@ export default function Page() {
     setPresellSlug(slugify(p.nome));
     const cand = candidatos.find((c) => c.nome.trim().toLowerCase() === p.nome.trim().toLowerCase());
     if (cand?.regrasProdutor) setPresellRegras(cand.regrasProdutor);
-    setMensagem(`Produto ${p.nome} carregado no Módulo 2. Cole o link de checkout de afiliado e clique em Gerar e Publicar Página Própria.`);
+    // Se este produto já tem página salva, traz checkout + Editor Rápido
+    // prontos: regenerar vira um clique, sem recarregar link na mão.
+    const salva = selecionarPaginaSalva(paginasSalvas, slugify(p.nome), p.nome);
+    if (salva) {
+      abrirPaginaSalva(salva, false);
+      setMensagem(`Produto ${p.nome} carregado com a página já salva (/p/${salva.slug}) e o checkout preenchido. Clique em Gerar e Publicar para a IA recriar a página já corrigida, ou ajuste no Editor Rápido abaixo.`);
+      return;
+    }
+    void fetch(`/api/gerar-pagina?slug=${encodeURIComponent(slugify(p.nome))}`)
+      .then((r) => r.json()).then((d) => { if (d?.pagina) abrirPaginaSalva(d.pagina as PaginaPresell, false); })
+      .catch(() => { /* sem página salva: formulário manual */ });
+    setMensagem(`Produto ${p.nome} carregado no Módulo 2. Confira o link de checkout de afiliado e clique em Gerar e Publicar Página Própria.`);
   }
-  function aplicarPaginaGerada(pagina: PaginaPresell, anuncios?: { titulos: string[]; descricoes: string[]; palavrasChave?: string[]; palavrasNegativas?: string[] }) {
+  function aplicarPaginaGerada(paginaBruta: PaginaPresell, anuncios?: { titulos: string[]; descricoes: string[]; palavrasChave?: string[]; palavrasNegativas?: string[] }) {
+    const pagina = sanitizarPaginaPresell(paginaBruta);
     setPaginaGerada(pagina);
     setEditHeadline(pagina.conteudo.headline); setEditSubheadline(pagina.conteudo.subheadline);
     setEditBeneficios(pagina.conteudo.beneficios.map((b) => `${b.titulo} | ${b.descricao}`).join("\n"));
@@ -437,6 +482,14 @@ export default function Page() {
     return urlAbs;
   }
   async function gerarPaginaPropria() {
+    // Valida ANTES de chamar o servidor e avisa alto: antes, formulário
+    // vazio (checkout sumia ao reabrir) fazia o Gerar falhar em silêncio
+    // prático e a página velha continuava no ar.
+    if (!presellNome.trim() || !(parseNumero(presellPreco) || 0) || !/^https?:\/\//i.test(sanitizarUrl(presellCheckout))) {
+      const erro = "NÃO gerou: falta preencher nome do produto, preço oficial ou link de checkout de afiliado (https://). A página atual continua como estava — complete os campos acima e clique de novo.";
+      setPresellAviso(erro); setMensagem(erro);
+      return;
+    }
     setGerandoPagina(true); setPresellAviso("");
     try {
       const r = await fetch("/api/gerar-pagina", {
@@ -448,12 +501,20 @@ export default function Page() {
         headers: { "Content-Type": "application/json" }, method: "POST",
       });
       const d = await r.json();
-      if (!r.ok) { setPresellAviso(d.error || "Não consegui gerar a página."); return; }
+      if (!r.ok) {
+        const erro = `NÃO gerou: ${d.error || "o servidor recusou"}. A página atual continua como estava.`;
+        setPresellAviso(erro); setMensagem(erro);
+        return;
+      }
       const urlAbs = aplicarPaginaGerada(d.pagina as PaginaPresell, d.anuncios);
-      setPresellAviso([d.aviso, `Fonte do texto: ${d.fonte}. Persistência: ${d.persistencia === "supabase" ? "Supabase (fica depois do redeploy)" : "só memória do servidor — sem Supabase configurado, a página some no redeploy"}. Confira a página no celular antes de anunciar.`].filter(Boolean).join(" "));
+      const limpa = !contemPromessaTesteGratuito(JSON.stringify((d.pagina as PaginaPresell).conteudo));
+      setPresellAviso([d.aviso, `Fonte do texto: ${d.fonte}. Persistência: ${d.persistencia === "supabase" ? "Supabase (fica depois do redeploy)" : "só memória do servidor — sem Supabase configurado, a página some no redeploy"}. ${limpa ? "Conferido automaticamente: a página nasceu sem promessa de teste gratuito (garantia = reembolso)." : "ATENÇÃO: ainda há promessa de teste gratuito no texto — não anuncie e me avise."} Confira a página no celular antes de anunciar.`].filter(Boolean).join(" "));
       void carregarPaginasSalvas();
-      setMensagem(`Página própria publicada: ${urlAbs} — já coloquei essa URL como link da campanha na aba Google Ads. Revise o texto antes de anunciar; nada foi publicado no Google nem gasto.`);
-    } catch { setPresellAviso("Falha ao falar com o servidor para gerar a página. Tente de novo."); }
+      setMensagem(`Página própria publicada: ${urlAbs} — já coloquei essa URL como link da campanha na aba Google Ads. Nada foi publicado no Google nem gasto.`);
+    } catch {
+      const erro = "NÃO gerou: falha ao falar com o servidor. A página atual continua como estava. Tente de novo.";
+      setPresellAviso(erro); setMensagem(erro);
+    }
     setGerandoPagina(false);
   }
   async function salvarEdicaoPagina() {
@@ -823,6 +884,7 @@ export default function Page() {
                 <span className="font-bold">{pg.produto}</span>
                 <span className="break-all text-slate-400">/p/{pg.slug} · {BRL(pg.preco)} · {pg.persistencia === "supabase" ? "Supabase" : "memória do servidor"}</span>
                 <a href={`/p/${pg.slug}`} target="_blank" rel="noreferrer" className="rounded border border-green px-2 py-1 text-green">Visualizar</a>
+                <button onClick={() => abrirPaginaSalva(pg)} className="rounded border border-green px-2 py-1 font-bold text-green">Editar</button>
                 <button onClick={() => void excluirPaginaPropria(pg.slug, pg.produto)} className="rounded border border-red-500 px-2 py-1 text-red-300">Excluir</button>
               </div>
             ))}

@@ -30,6 +30,8 @@ export interface PaginaPresell {
   conteudo: ConteudoPresell;
   fonte: "gemini" | "groq" | "template" | "editado";
   persistencia: "supabase" | "memoria";
+  /** Preenchido quando o Supabase recusou salvar: a UI precisa avisar alto. */
+  avisoPersistencia?: string;
   criadoEm: string;
   atualizadoEm: string;
 }
@@ -85,6 +87,8 @@ const PROMESSAS: { re: RegExp; troca: string }[] = [
   { re: /\bfree\s+trial\b/gi, troca: "garantia com reembolso conforme as regras da plataforma" },
   { re: /\b(grátis|gratis|gratuito|gratuita)\s+(por|durante)\s+\d+\s*dias?\b/gi, troca: "com garantia de reembolso conforme as regras da plataforma" },
   { re: /\b\d+\s*dias?\s+(grátis|gratis|gratuitos|gratuitas)\b/gi, troca: "garantia de reembolso conforme as regras da plataforma" },
+  { re: /\b(testar|experimentar|usar)\s+antes\s+de\s+(comprar|pagar|assinar)\b/gi, troca: "conhecer o material com garantia de reembolso" },
+  { re: /\bexperimente\s+(grátis|gratis|gratuitamente)\b/gi, troca: "conheça com garantia de reembolso" },
 ];
 
 export function limparPromessas(texto: string): string {
@@ -164,6 +168,69 @@ export function textoParaFaq(texto: string): FaqPresell[] {
       return { pergunta: (pergunta || "").trim(), resposta: resto.join("|").trim() };
     })
     .filter((f) => f.pergunta && f.resposta);
+}
+
+/**
+ * Defesa em profundidade (correção 2026-12-11, 2ª rodada): sanitiza um
+ * conteúdo JÁ EXISTENTE — página antiga salva no Supabase antes da trava,
+ * edição manual, qualquer caminho. A página pública nunca exibe promessa
+ * de teste gratuito, mesmo que o banco ainda tenha o texto velho e mesmo
+ * que a regeneração falhe. Preserva o conteúdo legítimo (não troca por
+ * template): só reescreve promessas proibidas e o FAQ de teste gratuito.
+ */
+export function sanitizarConteudoPresell(c: ConteudoPresell): ConteudoPresell {
+  const base = (c || {}) as ConteudoPresell;
+  const garantia = base.garantia_dias > 0 && base.garantia_dias <= 90 ? Math.round(base.garantia_dias) : 7;
+  const faq = sanitizarFaqPresell(
+    (Array.isArray(base.faq) ? base.faq : []).filter((f) => f && f.pergunta && f.resposta),
+    garantia,
+  ).map((f) => ({ pergunta: limparPromessas(f.pergunta), resposta: limparPromessas(f.resposta) }));
+  const aviso = limparPromessas(base.aviso_legal_rodape || "");
+  return {
+    titulo_pagina: limparPromessas(base.titulo_pagina || ""),
+    headline: limparPromessas(base.headline || ""),
+    subheadline: limparPromessas(base.subheadline || ""),
+    badge_destaque: limparPromessas(base.badge_destaque || ""),
+    beneficios: (Array.isArray(base.beneficios) ? base.beneficios : []).map((b) => ({
+      titulo: limparPromessas(b?.titulo || ""), descricao: limparPromessas(b?.descricao || ""),
+    })).filter((b) => b.titulo && b.descricao),
+    o_que_voce_recebe: (Array.isArray(base.o_que_voce_recebe) ? base.o_que_voce_recebe : [])
+      .map((x) => limparPromessas(String(x || ""))).filter(Boolean),
+    preco_exibido: limparPromessas(base.preco_exibido || ""),
+    condicao_pagamento: limparPromessas(base.condicao_pagamento || ""),
+    texto_cta: limparPromessas(base.texto_cta || "") || "Garantir Acesso Agora",
+    garantia_dias: garantia,
+    faq: faq.length ? faq : [faqGarantiaHonesto(garantia)],
+    aviso_legal_rodape: /afiliado autorizado|representante comercial/i.test(aviso) ? aviso : AVISO_PADRAO,
+  };
+}
+
+/** Sanitiza a página inteira (conteúdo) — usar ao salvar E ao ler/exibir. */
+export function sanitizarPaginaPresell(p: PaginaPresell): PaginaPresell {
+  return { ...p, conteudo: sanitizarConteudoPresell(p.conteudo) };
+}
+
+/**
+ * Qual página salva abrir no Editor Rápido ao entrar na aba: a do slug do
+ * formulário, senão a do produto selecionado, senão nenhuma (a UI decide
+ * se abre a mais recente). Sem isso o editor sumia ao reabrir o painel,
+ * porque ele dependia só do estado/localStorage da sessão que gerou.
+ */
+export function selecionarPaginaSalva(
+  paginas: PaginaPresell[], slug?: string, produto?: string,
+): PaginaPresell | null {
+  const lista = paginas || [];
+  const s = slugify(slug || "");
+  if (slug && s) {
+    const porSlug = lista.find((p) => p.slug === s);
+    if (porSlug) return porSlug;
+  }
+  const nome = (produto || "").trim().toLowerCase();
+  if (nome) {
+    const porProduto = lista.find((p) => p.produto.trim().toLowerCase() === nome);
+    if (porProduto) return porProduto;
+  }
+  return null;
 }
 
 export interface DadosProdutoPresell {

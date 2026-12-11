@@ -10,7 +10,7 @@ Site para achar produtos bons, testar campanhas pequenas no Facebook/Meta e apro
 - **Aprovar:** a IA monta público, texto e 3 criativos. Orçamento de R$ 10 a R$ 100/dia. Só sobe depois de você tocar em aprovar.
 - **Resultados:** você anota gasto e vendas como a Meta mostra, o painel calcula lucro e ROAS, sugere pausar ou escalar, e guarda erros e acertos no diário da IA.
 - **Google Ads (novo):** aba própria para começar pelo Google enquanto a Meta fica guardada para depois. Explica em português simples o que precisa (conta no Google Ads, campanha e token de desenvolvedor da API), valida a conta de verdade na API (`GET /api/google-ads/status`), monta o rascunho da campanha de Pesquisa (títulos, descrições, palavras-chave, orçamento de teste R$ 20/dia e link da página de vendas) com a ajuda da IA do Radar, e deixa copiar o rascunho para criar a campanha em ads.google.com. A criação automática da campanha pela API ainda NÃO está ligada: aprovar o rascunho aqui não cria nada no Google nem gasta dinheiro. Na tela Resultados, o gasto e as vendas do Google (anotados à mão, como na Meta) entram no mesmo total — o lucro real é comissões por webhook − (gasto Meta + gasto Google).
-- **Método de Teste Validado:** teste pequeno (R$ 20/dia, até 3 dias, no máximo R$ 60), 3 criativos A/B/C, corte em R$ 25 sem venda, escala devagar só depois da primeira venda validada.
+- **Gate 0 + Método em 2 níveis (novo, 2026-12-11):** antes do produto, confira o canal — Google Ads é o utilizável hoje, Meta está bloqueado para o Lucas (só rascunho, código preservado) e TikTok está não verificado. Teste pequeno a R$ 20/dia, 3 criativos A/B/C, **Nível A R$ 25 de fumaça** (só reprova por política/link/clique/CPC; não prova que o produto não vende) e **Nível B de 1x a 2x a comissão líquida** para validar venda. Escala devagar só depois da primeira venda validada.
 - **Conexões:** Meta/Facebook, Kiwify, Eduzz, Monetizze e Kirvano, com passo a passo em português simples.
 
 ## Login
@@ -86,7 +86,7 @@ Para anunciar no Google, o anúncio aparece para quem pesquisa no Google. Você 
 
 ### O que o painel faz (e o que não faz) no Google Ads
 
-- **Faz:** valida a conta de verdade na API; monta o rascunho da campanha de Pesquisa a partir do produto do Radar (mesma IA da Groq, mesmo Método de Teste Validado: R$ 20/dia, até 3 dias, corte em R$ 25 sem venda); deixa copiar o rascunho pronto; soma o gasto e as vendas do Google (anotados à mão na tela Resultados) com os da Meta para o lucro real.
+- **Faz:** valida a conta de verdade na API; monta o rascunho da campanha de Pesquisa a partir do produto do Radar (mesma IA da Groq, Método em 2 níveis: R$ 20/dia, Nível A R$ 25 de fumaça e Nível B de 1x a 2x a comissão líquida); deixa copiar o rascunho pronto; soma o gasto e as vendas do Google (anotados à mão na tela Resultados) com os da Meta para o lucro real.
 - **Não faz:** não cria a campanha na API do Google Ads, não ativa campanha, não coloca cartão e não gasta dinheiro. Aprovar o rascunho aqui só marca ele como aprovado — a campanha é criada por você em ads.google.com com os dados copiados. Isso é de propósito: a criação automática é o passo que mexe com dinheiro de verdade e só deve ser ligada depois que a conta, o token e a autorização estiverem validados de ponta a ponta.
 
 ### Conexões de verdade — o que o Lucas precisa fazer
@@ -137,7 +137,7 @@ A aba **Primeiro teste** guia os 6 passos, marcando o que já está feito de ver
 5. Você aprova — sem Meta validada, fica salva como teste e não sobe.
 6. Acompanhar gasto e vendas na tela Resultados — o lucro real aparece quando a primeira venda chegar pelo webhook.
 
-Método de Teste Validado: R$ 20/dia, até 3 dias, no máximo R$ 60, corte em R$ 25 sem venda, escala só depois da primeira venda validada.
+Método em 2 níveis: Gate 0 primeiro (Google Ads ativo; Meta bloqueado/rascunho; TikTok não verificado), R$ 20/dia, Nível A R$ 25 de fumaça (não prova que não vende) e Nível B de 1x a 2x a comissão líquida para validar venda; escala só depois da primeira venda validada.
 
 ## Busca automática na Biblioteca de Anúncios — o que a API exige e os limites
 
@@ -159,3 +159,57 @@ Método de Teste Validado: R$ 20/dia, até 3 dias, no máximo R$ 60, corte em R$
 ## Tecnologias
 
 Next.js 14, TypeScript, Tailwind, Supabase (auth/banco, opcional), Groq (IA, opcional). Dependências simples, sem nada desnecessário.
+
+## Módulo 1 — Mineração & Calculadora de Viabilidade (novo, 2026-12-11)
+
+Primeira etapa do método aprovado, antes do Radar e antes de qualquer campanha. Aba **Mineração** no painel. Um módulo por vez: Módulo 2 (Oferta, Página & Conformidade), Módulo 3 (Criativos & Matriz de Teste) e Módulo 4 (Montagem Guiada de Campanha & Registro de Teste) vêm depois, nesta ordem — ainda não implementados.
+
+### O que preencher, onde entra e por quê
+
+1. **O produto:** nome, nicho, marketplace (Kiwify/Eduzz/Monetizze/Kirvano/outro), produtor, URL da página de vendas (seu link de afiliado da página — não checkout, não webhook) e order bump/upsell/recorrência (opcional, não entra na conta até vender). Por quê: sem identificar produto/página, não há o que validar.
+2. **A conta:** preço, comissão bruta em R$ ou em % do preço, reembolso % estimado (sem dado, use 10), taxas/imposto/repasse em R$ por venda (opcional — sai da comissão líquida para a conta bater com o caixa real), CPC estimado do nicho e CVR assumida da página em % (sem dado real, use 1, conservador).
+3. **Evidência de demanda:** URL do anúncio na Biblioteca de Anúncios, dias no ar e nº de versões/anunciantes. Anúncio antigo + vários anunciantes é sinal forte, mas não é prova de venda.
+4. **Regras e conferências:** regras de tráfego do produtor (texto) e caixas — permite Meta/Google/TikTok, link direto, brand bidding —, nicho sensível sim/não, link testado e abre rápido, afiliação aprovada.
+5. **Um canal por ciclo:** escolha só 1 plataforma de teste por produto (Google Ads, Meta Ads ou TikTok Ads). Um canal por vez não pulveriza atenção nem verba.
+
+### Calculadora e trava
+
+- Comissão líquida = comissão bruta × (1 − reembolso%) − taxas
+- **CPA máximo = comissão líquida** (o máximo por venda sem perder)
+- **CPC máximo = CPA máximo × CVR** (o teto do clique)
+- Cliques até 1 venda = 1/CVR; gasto estimado até 1 venda = CPC estimado × cliques
+- Veredito em português simples: **Fecha no papel** (CPC estimado ≤ CPC máximo e validações conferidas), **Não fecha** (CPC acima do teto ou comissão líquida ≤ 0) ou **Falta validar** (link/afiliação/regras/campos críticos faltando).
+- Score 0–100 (demanda, economia, página, política) é só guia — não promete venda.
+- Estado do módulo: `rascunho | em_validação | aprovado | bloqueado`, exibido na tela.
+- **Trava real:** sem CPA máximo e CPC máximo calculados e veredito "Fecha no papel", o botão **Aprovar produto e enviar ao Radar** fica desabilitado. Ao aprovar, o produto entra no Radar existente com preço, link da página de vendas e **comissão líquida** (não a bruta) — assim lucro/ROAS do painel não superestimam o que entra. Candidatos e rascunho ficam salvos neste navegador (localStorage, igual ao resto do painel).
+
+Limites honestos: a calculadora não garante venda; aprovar na Mineração não publica campanha nem gasta dinheiro. Publicação continua manual enquanto Meta/Google/TikTok não aprovarem API para o painel. Método do teste em 2 níveis (abaixo): R$ 20/dia, Nível A R$ 25 de fumaça, Nível B de 1x a 2x a comissão líquida, nada sobe sem aprovação.
+
+## Gate 0 + Orçamento em 2 níveis (novo, 2026-12-11)
+
+Aprovado pelo Lucas: começar pelo **Google Ads**, sem apagar Meta/TikTok da arquitetura.
+
+### Gate 0 — viabilidade de conta (antes da Mineração)
+
+Bloco no **topo da aba Mineração** (escolha de navegação: não criar aba nova, porque o Gate 0 é a porta de entrada da Fase 1). Estado real de cada canal, em português simples:
+
+| Canal | Estado hoje para o Lucas | O que significa |
+|---|---|---|
+| **Google Ads** | ✅ Utilizável hoje — comece por aqui | Canal ativo do ciclo; tutorial/módulo completo construído primeiro aqui. Conta já criada (só esse item do checklist vem marcado). Publicação continua manual, com aprovação, enquanto a API não estiver aprovada. |
+| **Meta Ads** | ⛔ Bloqueado — só rascunho | Contas permanentemente desabilitadas e restrição ativa no perfil. Código, telas e tutorial preservados para futuros usuários e para conta de parceiro/agência. Escolher Meta na Mineração mostra aviso claro e não promete publicação. |
+| **TikTok Ads** | ⏳ Não verificado | Sem conta/estrutura confirmada. Só vira canal de teste depois de confirmar conta, pagamento e política do nicho. |
+
+**Checklist por canal** (salvo neste navegador, localStorage — sem segredos, sem API nova): conta de anúncios criada; identidade e pagamento conferidos; página/domínio próprios prontos; pixel/tracking testado; política do nicho lida. Por quê: cada item é um motivo real de campanha não veicular ou de teste cego — conferir antes de gastar.
+
+**Trava honesta:** o Gate 0 **não bloqueia o cadastro** na Mineração (o tutorial continua para futuros usuários), mas ao escolher Meta ou TikTok como canal do ciclo o painel avisa que hoje é só rascunho/não verificado. O canal padrão sugerido de um produto novo é **Google Ads**.
+
+### Orçamento em 2 níveis (reconcilia R$ 20/dia, máx. R$ 60 e o corte de R$ 25)
+
+O histórico continua: **R$ 20/dia**. O que muda é o significado do corte:
+
+- **Nível A — fumaça: R$ 25.** Teste de política + cliques + página abre. Só reprova por: política/reprovação, link quebrado, zero clique qualificado ou **CPC acima do CPC máximo**. **R$ 25 não prova que o produto não vende** — com comissões de R$ 47–72,75, R$ 25 é só uma fração do CPA máximo e compra poucos cliques.
+- **Nível B — validação: 1x a 2x a comissão líquida.** Perda máxima **pré-aprovada** (você escolhe 1x ou 2x antes de ligar e registra) antes de declarar o produto reprovado por falta de venda.
+
+A calculadora da Mineração mostra os dois níveis em R$, os **dias estimados a R$ 20/dia** para atingir cada um e os **cliques estimados** ao CPC estimado. Exemplo: comissão líquida R$ 45 → Nível A R$ 25 (1,25 dia), Nível B R$ 45–R$ 90 (2,25–4,5 dias). Se o CPC estimado estiver acima do CPC máximo, o painel diz que reprova já no Nível A.
+
+A tela **Método** foi atualizada para os 2 níveis (sem apagar o histórico de R$ 20/dia), e os avisos de pausa em Aprovar/Google Ads/Resultados/Primeiro teste agora dizem "pausar e conferir (Nível A)" em vez de declarar o produto morto com R$ 25.

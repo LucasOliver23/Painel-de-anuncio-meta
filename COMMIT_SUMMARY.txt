@@ -1,14 +1,11 @@
-Painel de Anúncios Meta — adicionar produto real no Radar + correção da IA Groq
+Painel de Anúncios Meta — Gate 0 + Orçamento em 2 níveis (começando pelo Google Ads)
 
-- Radar: agora tem "Adicionar produto real da Kiwify" com nome, nicho, preço, comissão e link de afiliado (página de vendas, com afid=), e botão Remover em cada produto. Antes não havia como adicionar um produto — só os 4 de exemplo apareciam.
-- IA Groq: modelo trocado para openai/gpt-oss-20b (os Llama foram aposentados pela Groq em 16/08/2026); /api/ai devolve o erro real da Groq para diagnosticar. Na Vercel, GROQ_MODEL deve ser exatamente openai/gpt-oss-20b, com Redeploy depois.
-- Nada muda em Meta, Google Ads, webhooks ou Resultados.
+- Gate 0 (novo, aprovado 2026-12-11): bloco no topo da aba Mineração, antes da Fase 1, com o estado real de cada canal em português simples — Google Ads utilizável hoje (canal ativo, tutorial/módulo completo primeiro aqui), Meta Ads bloqueado para o Lucas (contas permanentemente desabilitadas/restrição ativa; código preservado, só rascunho até parceiro/agência) e TikTok Ads não verificado (não é canal pronto). Meta/TikTok não foram apagados da arquitetura: o tutorial continua para futuros usuários.
+- Checklist Gate 0 por canal (conta criada, identidade/pagamento, página/domínio, pixel/tracking, política do nicho lida), salvo neste navegador (localStorage, lib/gate0.ts com funções puras), sem segredos e sem API nova. Só a conta do Google vem marcada como criada, porque ela já existe; o resto o Lucas confere e marca.
+- Trava honesta: escolher Meta ou TikTok como canal do ciclo na Mineração mostra aviso claro de rascunho/não verificado, sem bloquear o cadastro e sem prometer publicação. Produto novo já nasce com Google Ads como canal padrão sugerido.
+- Orçamento em 2 níveis na calculadora da Mineração (lib/mineracao.ts, calcularOrcamentoDoisNiveis, sem quebrar calcularViabilidade): Nível A = R$ 25 de fumaça (só reprova por política, link quebrado, zero clique qualificado ou CPC acima do CPC máximo; R$ 25 não prova que o produto não vende) e Nível B = perda máxima de validação de 1x e 2x a comissão líquida, com dias estimados a R$ 20/dia e cliques estimados ao CPC estimado. Exemplo: comissão líquida R$ 45 → Nível B R$ 45/R$ 90, 2,25/4,5 dias.
+- Tela Método atualizada para Gate 0 + 2 níveis, mantendo o histórico de R$ 20/dia; avisos em Aprovar, Google Ads, Resultados e Primeiro teste agora dizem "pausar e conferir (Nível A)" em vez de declarar o produto reprovado com R$ 25. lib/rules.ts ganhou nivelAFumaca/nivelBMultiplicadores, mantendo corteSemVenda e devePausarCriativo compatíveis.
+- Nada muda em Meta (código intacto), Google Ads, webhooks, Radar, Aprovar, Resultados, Conexões, Primeiro teste nem na página /airfryer-turbo. Gate 0 não publica campanha nem gasta dinheiro; publicação continua manual sem API aprovada.
 
-Testado: npm test 43/43 passou, lint sem erros, npm run build passou.
-Depois de subir: Redeploy na Vercel, abrir o Radar, rolar até "Adicionar produto real da Kiwify" e preencher com o produto Método Secar em 20 Dias (R$ 97,00, comissão R$ 72,75, link da Página 97,00).
-
----
-Página de pré-venda AirFryer TURBO (2026-12-10)
-- Nova página /airfryer-turbo no painel, para usar como destino do Google Ads em vez do link direto da Kiwify, que o Google estava bloqueando como site comprometido.
-- Texto honesto, sem promessa de resultado: receitas e orientações para AirFryer, preço R$ 97,00, botão "Ver como funciona" para a página da Kiwify (https://kiwify.app/VUCOmct?afid=qlsKIUum).
-- Depois de subir: Redeploy na Vercel, abrir https://painel-meta-swart.vercel.app/airfryer-turbo para conferir, e no Google Ads trocar a URL final para esse endereço.
+Testado: npm test 64/64 passou (52 anteriores + 7 novos do Gate 0 + 5 novos do orçamento em 2 níveis), lint sem erros, npm run build passou, smoke test home 200 e /airfryer-turbo 200.
+Depois de subir: Redeploy na Vercel, abrir a aba Mineração e conferir o bloco Gate 0 no topo (Google utilizável, Meta bloqueado/rascunho, TikTok não verificado), marcar o checklist do Google e ver os valores dos 2 níveis na calculadora ao cadastrar 1 produto real.

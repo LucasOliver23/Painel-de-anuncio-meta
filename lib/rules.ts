@@ -1,10 +1,16 @@
 // Método de Teste Validado — as regras aprovadas pelo Lucas.
 // Nada escala sem uma venda validada no teste. Nada sobe sem aprovação dele.
+// Orçamento em 2 níveis (2026-12-11): Nível A R$ 25 é teste de fumaça
+// (política/link/clique/CPC) e NÃO prova que o produto não vende;
+// Nível B é a perda máxima de validação, 1x a 2x a comissão líquida
+// (calculado em lib/mineracao.ts). O histórico R$ 20/dia continua.
 export const REGRAS = {
   orcamentoDia: 20,
   diasMaxTeste: 3,
   gastoMaxTeste: 60,
-  corteSemVenda: 25,
+  corteSemVenda: 25, // Nível A (fumaça) — ver orçamento em 2 níveis
+  nivelAFumaca: 25,
+  nivelBMultiplicadores: [1, 2],
   criativosPorTeste: 3,
   passoEscala: 10,
 } as const;
@@ -13,7 +19,9 @@ export function gastoMaxTeste(): number {
   return REGRAS.orcamentoDia * REGRAS.diasMaxTeste; // 60
 }
 
-/** Um criativo deve ser pausado? Gastou o valor de corte sem vender nenhuma. */
+/** Um criativo deve ser pausado para revisão no Nível A? Gastou R$ 25
+ * sem vender: pausar e conferir política/link/clique/CPC — isso sozinho
+ * não declara o produto reprovado por falta de venda (isso é o Nível B). */
 export function devePausarCriativo(gasto: number, vendas: number): boolean {
   return vendas === 0 && gasto >= REGRAS.corteSemVenda;
 }

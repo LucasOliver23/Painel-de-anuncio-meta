@@ -131,3 +131,37 @@ export interface GoogleAdsDraft {
   vendas: number;
   criadaEm: string;
 }
+
+/** Módulo 1 — produto candidato na Mineração (antes de entrar no Radar). */
+export interface ProdutoCandidato {
+  id: string;
+  nome: string;
+  nicho: string;
+  marketplace: string; // Kiwify/Eduzz/Monetizze/Kirvano/outro
+  urlPaginaVendas: string;
+  produtor: string;
+  preco: string;
+  comissaoValor: string;
+  comissaoPercentual: string;
+  bumpUpsell: string;
+  reembolsoPercentual: string;
+  taxas: string;
+  cpcEstimado: string;
+  cvrPercentual: string;
+  urlAnuncioBiblioteca: string;
+  diasNoAr: string;
+  versoesAnunciantes: string;
+  regrasProdutor: string;
+  podeMeta: boolean;
+  podeGoogle: boolean;
+  podeTikTok: boolean;
+  podeLinkDireto: boolean;
+  podeBrandBidding: boolean;
+  nichoSensivel: boolean;
+  linkTestadoAbreRapido: boolean;
+  afiliacaoAprovada: boolean;
+  plataformaTeste: "" | "Google Ads" | "Meta Ads" | "TikTok Ads";
+  estado: "rascunho" | "em_validação" | "aprovado" | "bloqueado";
+  veredito: string;
+  atualizadoEm: string;
+}

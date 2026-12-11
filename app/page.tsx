@@ -4,13 +4,16 @@ import { useEffect, useMemo, useState } from "react";
 import { gastoGoogle, montarRascunhoGoogleAds, resumoParaCopiar, vendasGoogle } from "../lib/google-ads";
 import { REGRAS, custoPorVenda, devePausarCriativo, gastoMaxTeste, lucro, podeEscalar, roas } from "../lib/rules";
 import { APRENDIZADOS_EXEMPLO, CONEXOES_INICIAIS, PRODUTOS_EXEMPLO } from "../lib/seed";
+import { calcularViabilidade, podeAvancarMineracao } from "../lib/mineracao";
+import { ITENS_CHECKLIST_GATE0, avisoGate0, checklistsGate0Padrao, infoCanalGate0, normalizarChecklistsGate0, progressoGate0, type CanalGate0, type ChecklistsGate0 } from "../lib/gate0";
 import { load, save } from "../lib/store";
 import { supabase, supabaseConfigured } from "../lib/supabase";
-import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, GoogleAdsDraft, GoogleAdsStatusApi, MetaStatusApi, Produto, VendaReal, WebhookStatusApi } from "../lib/types";
+import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, GoogleAdsDraft, GoogleAdsStatusApi, MetaStatusApi, Produto, ProdutoCandidato, VendaReal, WebhookStatusApi } from "../lib/types";
 
-type Aba = "inicio" | "radar" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes" | "google-ads" | "primeiro-teste";
+type Aba = "inicio" | "mineracao" | "radar" | "achar" | "aprovar" | "resultados" | "metodo" | "conexoes" | "google-ads" | "primeiro-teste";
 const ABAS: { id: Aba; nome: string }[] = [
   { id: "inicio", nome: "Início" },
+  { id: "mineracao", nome: "Mineração" },
   { id: "radar", nome: "Radar" },
   { id: "achar", nome: "Achar anúncio" },
   { id: "aprovar", nome: "Aprovar" },
@@ -22,6 +25,40 @@ const ABAS: { id: Aba; nome: string }[] = [
 ];
 
 const BRL = (v: number) => v.toLocaleString("pt-BR", { currency: "BRL", style: "currency" });
+
+const numeroBR = (v: string): number | undefined => {
+  const t = v.trim().replace(/\./g, "").replace(",", ".");
+  if (!t) return undefined;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : undefined;
+};
+
+const CANDIDATO_VAZIO: ProdutoCandidato = {
+  id: "", nome: "", nicho: "", marketplace: "Kiwify", urlPaginaVendas: "", produtor: "",
+  preco: "", comissaoValor: "", comissaoPercentual: "", bumpUpsell: "", reembolsoPercentual: "10",
+  taxas: "", cpcEstimado: "", cvrPercentual: "1", urlAnuncioBiblioteca: "", diasNoAr: "",
+  versoesAnunciantes: "", regrasProdutor: "", podeMeta: false, podeGoogle: false, podeTikTok: false,
+  podeLinkDireto: false, podeBrandBidding: false, nichoSensivel: false, linkTestadoAbreRapido: false,
+  afiliacaoAprovada: false, plataformaTeste: "Google Ads", estado: "rascunho", veredito: "Falta validar", atualizadoEm: "",
+};
+
+function Campo(props: { label: string; ajuda?: string; value: string; onChange: (v: string) => void; placeholder?: string; inputMode?: "decimal" | "numeric" | "text" }) {
+  return (
+    <div>
+      <label className="mt-3 block text-sm text-slate-300">{props.label}</label>
+      {props.ajuda && <p className="text-xs text-slate-400">{props.ajuda}</p>}
+      <input value={props.value} onChange={(e) => props.onChange(e.target.value)} placeholder={props.placeholder} inputMode={props.inputMode || "text"} className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
+    </div>
+  );
+}
+function Check(props: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="mt-2 flex items-start gap-2 text-sm text-slate-200">
+      <input type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.target.checked)} className="mt-1" />
+      <span>{props.label}</span>
+    </label>
+  );
+}
 
 export default function Page() {
   const [usuario, setUsuario] = useState<string | null>(null);
@@ -65,6 +102,11 @@ export default function Page() {
   const [googleProdutoId, setGoogleProdutoId] = useState<string>("");
   const [googleLandingUrl, setGoogleLandingUrl] = useState("");
   const [googleOrcamento, setGoogleOrcamento] = useState<number>(REGRAS.orcamentoDia);
+  // Módulo 1 — Mineração: candidato em edição + lista salva no navegador.
+  const [candidato, setCandidato] = useState<ProdutoCandidato>(() => load("mineracaoRascunho", CANDIDATO_VAZIO));
+  const [candidatos, setCandidatos] = useState<ProdutoCandidato[]>(() => load("mineracaoCandidatos", []));
+  // Gate 0 — viabilidade de conta antes da Mineração (checklist salvo neste navegador).
+  const [gate0, setGate0] = useState<ChecklistsGate0>(() => normalizarChecklistsGate0(load("gate0Checklists", checklistsGate0Padrao())));
 
   useEffect(() => { save("produtos", produtos); }, [produtos]);
   useEffect(() => { save("campanhas", campanhas); }, [campanhas]);
@@ -72,6 +114,9 @@ export default function Page() {
   useEffect(() => { save("conexoes", conexoes); }, [conexoes]);
   useEffect(() => { save("anuncios", anunciosSalvos); }, [anunciosSalvos]);
   useEffect(() => { save("rascunhosGoogle", rascunhosGoogle); }, [rascunhosGoogle]);
+  useEffect(() => { save("mineracaoRascunho", candidato); }, [candidato]);
+  useEffect(() => { save("mineracaoCandidatos", candidatos); }, [candidatos]);
+  useEffect(() => { save("gate0Checklists", gate0); }, [gate0]);
   useEffect(() => {
     setUsuario(load("usuario", null));
     if (supabase) supabase.auth.getUser().then(({ data }) => {
@@ -198,6 +243,44 @@ export default function Page() {
     });
   }
 
+  // --- Módulo 1 — Mineração & Calculadora de Viabilidade ---
+  const resultadoMineracao = useMemo(() => calcularViabilidade({
+    nome: candidato.nome, preco: numeroBR(candidato.preco),
+    comissaoValor: numeroBR(candidato.comissaoValor), comissaoPercentual: numeroBR(candidato.comissaoPercentual),
+    reembolsoPercentual: numeroBR(candidato.reembolsoPercentual), taxas: numeroBR(candidato.taxas),
+    cpcEstimado: numeroBR(candidato.cpcEstimado), cvrPercentual: numeroBR(candidato.cvrPercentual),
+    linkTestadoAbreRapido: candidato.linkTestadoAbreRapido, afiliacaoAprovada: candidato.afiliacaoAprovada,
+    regrasProdutor: candidato.regrasProdutor, podeMeta: candidato.podeMeta, podeGoogle: candidato.podeGoogle,
+    podeTikTok: candidato.podeTikTok, podeLinkDireto: candidato.podeLinkDireto, podeBrandBidding: candidato.podeBrandBidding,
+    nichoSensivel: candidato.nichoSensivel, plataformaTeste: candidato.plataformaTeste,
+    diasNoAr: numeroBR(candidato.diasNoAr), versoesAnunciantes: numeroBR(candidato.versoesAnunciantes),
+    urlAnuncioBiblioteca: candidato.urlAnuncioBiblioteca,
+  }), [candidato]);
+  const setCand = (patch: Partial<ProdutoCandidato>) => setCandidato((c) => ({ ...c, ...patch }));
+  function salvarCandidato(estadoOverride?: ProdutoCandidato["estado"]) {
+    const salvo: ProdutoCandidato = { ...candidato, id: candidato.id || `cand-${Date.now()}`, estado: estadoOverride || resultadoMineracao.estado, veredito: resultadoMineracao.veredito, atualizadoEm: new Date().toLocaleDateString("pt-BR") };
+    const lista = [salvo, ...candidatos.filter((x) => x.id !== salvo.id)];
+    setCandidatos(lista); save("mineracaoCandidatos", lista); setCandidato(salvo);
+    return salvo;
+  }
+  function aprovarEnviarRadar() {
+    if (!podeAvancarMineracao(resultadoMineracao)) { setMensagem("Trava do Módulo 1: sem CPA máximo, CPC máximo e veredito \u201cFecha no papel\u201d, o produto não avança. Corrija os itens que faltam."); return; }
+    const preco = numeroBR(candidato.preco) || 0;
+    // No Radar a comissão guardada é a LÍQUIDA (depois de reembolso e taxas):
+    // assim lucro/ROAS do painel não superestimam o que realmente entra.
+    const comissaoLiquida = resultadoMineracao.comissaoLiquida || 0;
+    const plats = ["Kiwify", "Eduzz", "Monetizze", "Kirvano"] as const;
+    const plataforma = (plats as readonly string[]).includes(candidato.marketplace) ? (candidato.marketplace as Produto["plataforma"]) : "Próprio";
+    const jaExiste = produtos.some((p) => p.nome.toLowerCase() === candidato.nome.trim().toLowerCase() && (p.link || "") === candidato.urlPaginaVendas.trim());
+    if (!jaExiste) {
+      const novo: Produto = { id: `p-${Date.now()}`, nome: candidato.nome.trim(), plataforma, nicho: candidato.nicho.trim() || "Sem nicho", preco, comissao: comissaoLiquida, motivo: `Aprovado na Mineração (${candidato.marketplace}${candidato.marketplace === "outro" ? "" : ""}): CPA máximo ${BRL(resultadoMineracao.cpaMaximo || 0)}, CPC máximo ${BRL(resultadoMineracao.cpcMaximo || 0)}, canal do ciclo: ${candidato.plataformaTeste}. Comissão no Radar = líquida (bruta ${BRL(resultadoMineracao.comissaoBruta || 0)}).`, exemplo: false, link: candidato.urlPaginaVendas.trim() || undefined };
+      const lista = [...produtos, novo]; setProdutos(lista); save("produtos", lista);
+    }
+    salvarCandidato("aprovado");
+    setMensagem(jaExiste ? "Este produto já estava no Radar. Candidato marcado como aprovado na Mineração." : `Produto aprovado e enviado ao Radar: ${candidato.nome.trim()} (comissão líquida ${BRL(comissaoLiquida)}). Próximo módulo é Oferta/Página — ainda não suba campanha direto.`);
+    setAba("radar");
+  }
+
   function registrarResultado(campanhaId: string, criativoId: string, gasto: number, vendas: number) {
     setCampanhas(campanhas.map((c) => c.id === campanhaId ? {
       ...c, criativos: c.criativos.map((cr) => cr.id === criativoId ? { ...cr, gasto: cr.gasto + gasto, vendas: cr.vendas + vendas } : cr),
@@ -209,7 +292,7 @@ export default function Page() {
     if (cr && p) {
       const novoGasto = cr.gasto + gasto, novasVendas = cr.vendas + vendas;
       if (devePausarCriativo(novoGasto, novasVendas)) {
-        setAprendizados([{ data: new Date().toLocaleDateString("pt-BR"), id: `a-${Date.now()}`, texto: `Erro: criativo ${cr.nome} de ${c.produtoNome} gastou ${BRL(novoGasto)} sem vender. Pausado — não repetir esse gancho.`, tipo: "erro" }, ...aprendizados]);
+        setAprendizados([{ data: new Date().toLocaleDateString("pt-BR"), id: `a-${Date.now()}`, texto: `Erro: criativo ${cr.nome} de ${c.produtoNome} gastou ${BRL(novoGasto)} sem vender (Nível A). Pausado para conferir política/link/clique/CPC — não repetir esse gancho sem conferir; isso sozinho não reprova o produto.`, tipo: "erro" }, ...aprendizados]);
       } else if (podeEscalar(novasVendas, novoGasto, p.comissao)) {
         setAprendizados([{ data: new Date().toLocaleDateString("pt-BR"), id: `a-${Date.now()}`, texto: `Acerto: criativo ${cr.nome} de ${c.produtoNome} vendeu ${novasVendas}x com custo de ${BRL(custoPorVenda(novoGasto, novasVendas))} por venda, menor que a comissão de ${BRL(p.comissao)}. Pode escalar devagar.`, tipo: "acerto" }, ...aprendizados]);
       }
@@ -292,7 +375,137 @@ export default function Page() {
           <div className="rounded bg-card p-4"><p className="text-sm text-slate-400">Gasto total</p><p className="text-2xl font-bold">{BRL(totais.gasto)}</p></div>
           <div className="rounded bg-card p-4"><p className="text-sm text-slate-400">Vendas</p><p className="text-2xl font-bold">{totais.vendas}</p></div>
           <div className="rounded bg-card p-4"><p className="text-sm text-slate-400">Lucro</p><p className={`text-2xl font-bold ${totais.lucro >= 0 ? "text-green" : "text-red-400"}`}>{BRL(totais.lucro)}</p><p className="text-sm text-slate-400">ROAS: {totais.roas.toFixed(2)}x</p></div>
-          <div className="rounded bg-card p-4 md:col-span-3"><h2 className="font-bold">Como funciona, em 3 passos</h2><p className="mt-1 text-slate-300">1. Ache um produto no Radar ou um anúncio que vende na Biblioteca de Anúncios. 2. A IA monta a campanha e você aprova. 3. Teste pequeno primeiro — só escala depois da primeira venda validada.</p></div>
+          <div className="rounded bg-card p-4 md:col-span-3"><h2 className="font-bold">Como funciona, em 3 passos</h2><p className="mt-1 text-slate-300">Gate 0 primeiro: confira qual canal dá para usar hoje (Google Ads é o ativo; Meta bloqueado, TikTok não verificado). 1. Minere e valide 1 produto na aba Mineração (conta fecha?). 2. Aprovado, ele vai ao Radar e a IA ajuda na campanha — você aprova. 3. Teste em 2 níveis — só escala depois da primeira venda validada.</p></div>
+        </section>
+      )}
+
+      
+      {aba === "mineracao" && (
+        <section className="mt-6">
+          <div className="rounded bg-card p-4">
+            <h2 className="text-xl font-bold">Gate 0 — Dá para anunciar neste canal hoje?</h2>
+            <p className="mt-1 text-sm text-slate-300">Antes de minerar produto, confira a conta: não adianta achar produto bom num canal bloqueado. <b>Comece pelo Google Ads</b> — é o canal utilizável hoje. Meta e TikTok continuam no painel como tutorial para futuros usuários, sem promessa de publicação para você agora. Marque o checklist de cada canal (fica salvo neste navegador, sem nenhum segredo).</p>
+            <div className="mt-4 grid gap-4 md:grid-cols-3">
+              {(["Google Ads", "Meta Ads", "TikTok Ads"] as CanalGate0[]).map((canal) => {
+                const info = infoCanalGate0(canal);
+                const prog = progressoGate0(gate0[canal]);
+                return (
+                  <article key={canal} className={`rounded p-3 ${info.estado === "utilizavel" ? "bg-green/10" : info.estado === "bloqueado_rascunho" ? "bg-red-900/30" : "bg-yellow-900/30"}`}>
+                    <h3 className="font-bold">{canal}</h3>
+                    <p className="mt-1 text-sm font-bold">{info.rotulo}</p>
+                    <p className="mt-1 text-sm text-slate-200">{info.resumo}</p>
+                    <p className="mt-1 text-xs text-slate-300">{info.detalhe}</p>
+                    <p className="mt-2 text-sm">Checklist: <b>{prog.feitos}/{prog.total}</b>{prog.completo ? " ✅ completo" : ""}</p>
+                    {ITENS_CHECKLIST_GATE0.map((item) => (
+                      <Check key={item.chave} label={`${item.rotulo} — ${item.ajuda}`} checked={gate0[canal][item.chave]} onChange={(v) => setGate0((g) => ({ ...g, [canal]: { ...g[canal], [item.chave]: v } }))} />
+                    ))}
+                  </article>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-xs text-slate-400">Gate 0 não bloqueia o cadastro na Mineração (o tutorial continua), mas avisa com honestidade: Meta hoje é só rascunho e TikTok é não verificado. Para publicar de verdade neste ciclo, use o Google Ads.</p>
+          </div>
+
+          <div className="mt-4 rounded bg-card p-4">
+            <h2 className="text-xl font-bold">Módulo 1 — Mineração &amp; Calculadora de Viabilidade</h2>
+            <p className="mt-1 text-sm text-slate-300">Primeira etapa do método depois do Gate 0, antes do Radar e antes de campanha. Aqui você cadastra <b>1 produto real</b>, faz a conta e só avança se fechar no papel. A calculadora <b>não garante venda</b> — ela mata produto ruim antes de gastar. Teste depois em <b>2 níveis</b>: Nível A R$ 25 de fumaça e Nível B de 1x a 2x a comissão líquida, a R$ 20/dia, <b>1 canal por vez</b>.</p>
+            <p className="mt-2 text-sm">Estado: <b>{resultadoMineracao.estado}</b> · Veredito: <b className={resultadoMineracao.veredito === "Fecha no papel" ? "text-green" : resultadoMineracao.veredito === "Não fecha" ? "text-red-400" : "text-yellow-300"}>{resultadoMineracao.veredito}</b> · Score-guia: <b>{resultadoMineracao.score}/100</b> <span className="text-slate-400">(demanda {resultadoMineracao.scoreDetalhe.demanda}/25 · economia {resultadoMineracao.scoreDetalhe.economia}/25 · página {resultadoMineracao.scoreDetalhe.pagina}/25 · política {resultadoMineracao.scoreDetalhe.politica}/25 — só guia, não promete venda)</span></p>
+
+            <h3 className="mt-5 font-bold">1. O produto</h3>
+            <div className="grid gap-2 md:grid-cols-2">
+              <Campo label="Nome do produto *" value={candidato.nome} onChange={(v) => setCand({ nome: v })} placeholder="Nome igual ao marketplace" />
+              <Campo label="Nicho" ajuda="Ex.: culinária, Excel, idiomas, concursos. Evite começar por emagrecimento/renda." value={candidato.nicho} onChange={(v) => setCand({ nicho: v })} />
+              <div>
+                <label className="mt-3 block text-sm text-slate-300">Marketplace / plataforma</label>
+                <select value={candidato.marketplace} onChange={(e) => setCand({ marketplace: e.target.value })} className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2">
+                  {["Kiwify", "Eduzz", "Monetizze", "Kirvano", "outro"].map((x) => <option key={x} value={x}>{x}</option>)}
+                </select>
+              </div>
+              <Campo label="Produtor" value={candidato.produtor} onChange={(v) => setCand({ produtor: v })} />
+            </div>
+            <Campo label="URL da página de vendas (seu link de afiliado, página — não checkout, não webhook)" ajuda="Clique e teste: tem que abrir rápido no celular e no PC. Se demorar ou der erro, descarte o produto." value={candidato.urlPaginaVendas} onChange={(v) => setCand({ urlPaginaVendas: v })} placeholder="https://..." />
+            <Campo label="Order bump / upsell / recorrência (opcional)" ajuda="Anote se existe e quanto soma. Não conte com isso na conta até vender de verdade." value={candidato.bumpUpsell} onChange={(v) => setCand({ bumpUpsell: v })} placeholder="Ex.: bump R$ 19,90" />
+
+            <h3 className="mt-5 font-bold">2. A conta (é aqui que o produto morre ou passa)</h3>
+            <div className="grid gap-2 md:grid-cols-2">
+              <Campo label="Preço do produto (R$) *" value={candidato.preco} onChange={(v) => setCand({ preco: v })} placeholder="97" inputMode="decimal" />
+              <Campo label="Comissão bruta por venda (R$)" ajuda="Preencha R$ ou % — um dos dois basta." value={candidato.comissaoValor} onChange={(v) => setCand({ comissaoValor: v })} placeholder="53,35" inputMode="decimal" />
+              <Campo label="…ou comissão em % do preço" value={candidato.comissaoPercentual} onChange={(v) => setCand({ comissaoPercentual: v })} placeholder="55" inputMode="decimal" />
+              <Campo label="Reembolso estimado (%)" ajuda="Se não souber, use 10. Reembolso devolve a comissão." value={candidato.reembolsoPercentual} onChange={(v) => setCand({ reembolsoPercentual: v })} inputMode="decimal" />
+              <Campo label="Taxas / imposto / repasse por venda (R$, opcional)" ajuda="Sai da comissão líquida, para a conta bater com o caixa real." value={candidato.taxas} onChange={(v) => setCand({ taxas: v })} placeholder="0" inputMode="decimal" />
+              <Campo label="CPC estimado do nicho (R$ por clique) *" ajuda="Quanto custa 1 clique no anúncio. Sem isso não dá para saber se fecha." value={candidato.cpcEstimado} onChange={(v) => setCand({ cpcEstimado: v })} placeholder="0,30" inputMode="decimal" />
+              <Campo label="CVR assumida da página (% clique → venda) *" ajuda="De cada 100 cliques, quantos compram? Sem dado real, use 1 (conservador)." value={candidato.cvrPercentual} onChange={(v) => setCand({ cvrPercentual: v })} inputMode="decimal" />
+            </div>
+
+            <div className="mt-4 rounded bg-navy p-4 text-sm">
+              <p className="font-bold">Calculadora</p>
+              <p className="mt-1">Comissão bruta: {resultadoMineracao.comissaoBruta !== null ? BRL(resultadoMineracao.comissaoBruta) : "—"} · <b>Comissão líquida: {resultadoMineracao.comissaoLiquida !== null ? BRL(resultadoMineracao.comissaoLiquida) : "—"}</b> <span className="text-slate-400">(bruta × (1 − reembolso) − taxas)</span></p>
+              <p><b>CPA máximo: {resultadoMineracao.cpaMaximo !== null ? BRL(resultadoMineracao.cpaMaximo) : "—"}</b> <span className="text-slate-400">= o máximo que você pode pagar por 1 venda sem perder</span></p>
+              <p><b>CPC máximo: {resultadoMineracao.cpcMaximo !== null ? BRL(resultadoMineracao.cpcMaximo) : "—"}</b> <span className="text-slate-400">= CPA máximo × CVR — o teto do clique</span></p>
+              <p>Cliques até 1 venda (na CVR assumida): {resultadoMineracao.cliquesAteUmaVenda ?? "—"} · Gasto estimado até 1 venda: {resultadoMineracao.gastoEstimadoAteUmaVenda !== null ? BRL(resultadoMineracao.gastoEstimadoAteUmaVenda) : "—"}</p>
+              <div className="mt-3 rounded bg-card p-3">
+                <p className="font-bold">Orçamento do teste em 2 níveis (a {BRL(resultadoMineracao.orcamento.orcamentoDia)}/dia)</p>
+                <p className="mt-1"><b>Nível A — fumaça: {BRL(resultadoMineracao.orcamento.nivelA)}</b> · {resultadoMineracao.orcamento.diasNivelA ?? "—"} dia(s) · {resultadoMineracao.orcamento.cliquesNivelA ?? "—"} clique(s) no CPC estimado. Só reprova por política, link quebrado, zero clique qualificado ou CPC acima do CPC máximo. <b>R$ 25 não prova que o produto não vende.</b></p>
+                <p className="mt-1"><b>Nível B — validação: {resultadoMineracao.orcamento.nivelB1x !== null ? BRL(resultadoMineracao.orcamento.nivelB1x) : "—"} (1x a comissão líquida) até {resultadoMineracao.orcamento.nivelB2x !== null ? BRL(resultadoMineracao.orcamento.nivelB2x) : "—"} (2x)</b> · {resultadoMineracao.orcamento.diasNivelB1x ?? "—"} a {resultadoMineracao.orcamento.diasNivelB2x ?? "—"} dia(s) · {resultadoMineracao.orcamento.cliquesNivelB1x ?? "—"} a {resultadoMineracao.orcamento.cliquesNivelB2x ?? "—"} clique(s). É a perda máxima pré-aprovada antes de declarar o produto reprovado por falta de venda — você escolhe 1x ou 2x antes de ligar, e registra.</p>
+                <p className={`mt-1 ${resultadoMineracao.orcamento.reprovaNivelA ? "font-bold text-red-400" : "text-slate-300"}`}>{resultadoMineracao.orcamento.motivoNivelA}</p>
+                <p className="mt-1 text-slate-300">{resultadoMineracao.orcamento.explicacao}</p>
+              </div>
+              {resultadoMineracao.motivos.map((m, i) => <p key={i} className="mt-1 text-slate-200">{m}</p>)}
+              {resultadoMineracao.faltando.length > 0 && <><p className="mt-2 font-bold text-yellow-300">Falta validar:</p>{resultadoMineracao.faltando.map((f, i) => <p key={i} className="text-yellow-200">• {f}</p>)}</>}
+            </div>
+
+            <h3 className="mt-5 font-bold">3. Evidência de demanda (Biblioteca de Anúncios)</h3>
+            <p className="text-sm text-slate-400">Anúncio no ar há muitos dias e vários anunciantes na mesma ideia é sinal forte — mas não é prova de venda.</p>
+            <div className="grid gap-2 md:grid-cols-2">
+              <Campo label="URL do anúncio na Biblioteca" value={candidato.urlAnuncioBiblioteca} onChange={(v) => setCand({ urlAnuncioBiblioteca: v })} placeholder="https://www.facebook.com/ads/library/..." />
+              <Campo label="Dias no ar" value={candidato.diasNoAr} onChange={(v) => setCand({ diasNoAr: v })} inputMode="numeric" />
+              <Campo label="Nº de versões / anunciantes parecidos" value={candidato.versoesAnunciantes} onChange={(v) => setCand({ versoesAnunciantes: v })} inputMode="numeric" />
+            </div>
+
+            <h3 className="mt-5 font-bold">4. Regras do produtor e conferências</h3>
+            <Campo label="Regras de tráfego do produtor (cole o resumo)" ajuda="Sem regra escrita do produtor, não anuncie." value={candidato.regrasProdutor} onChange={(v) => setCand({ regrasProdutor: v })} />
+            <Check label="Produtor permite Meta Ads" checked={candidato.podeMeta} onChange={(v) => setCand({ podeMeta: v })} />
+            <Check label="Produtor permite Google Ads" checked={candidato.podeGoogle} onChange={(v) => setCand({ podeGoogle: v })} />
+            <Check label="Produtor permite TikTok Ads" checked={candidato.podeTikTok} onChange={(v) => setCand({ podeTikTok: v })} />
+            <Check label="Produtor permite link direto" checked={candidato.podeLinkDireto} onChange={(v) => setCand({ podeLinkDireto: v })} />
+            <Check label="Produtor permite brand bidding (anunciar no nome do produto)" checked={candidato.podeBrandBidding} onChange={(v) => setCand({ podeBrandBidding: v })} />
+            <Check label="Nicho sensível (emagrecimento, saúde, renda, finanças)" checked={candidato.nichoSensivel} onChange={(v) => setCand({ nichoSensivel: v })} />
+            <Check label="Testei o link e a página abre rápido *" checked={candidato.linkTestadoAbreRapido} onChange={(v) => setCand({ linkTestadoAbreRapido: v })} />
+            <Check label="Afiliação aprovada *" checked={candidato.afiliacaoAprovada} onChange={(v) => setCand({ afiliacaoAprovada: v })} />
+
+            <h3 className="mt-5 font-bold">5. Um canal por ciclo de teste *</h3>
+            <p className="text-sm text-slate-300">Escolha só 1 plataforma para este teste. Um canal por vez não pulveriza atenção nem verba — você aprende onde o clique converte antes de abrir outro.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(["Google Ads", "Meta Ads", "TikTok Ads"] as const).map((x) => (
+                <button key={x} onClick={() => setCand({ plataformaTeste: x })} className={`rounded-full px-4 py-2 text-sm font-bold ${candidato.plataformaTeste === x ? "bg-green text-slate-900" : "bg-navy text-slate-200"}`}>{x}</button>
+              ))}
+            </div>
+            {(() => { const aviso = avisoGate0(candidato.plataformaTeste); return aviso ? (
+              <p className={`mt-3 rounded p-3 text-sm ${aviso.nivel === "ok" ? "bg-green/20 text-green-200" : aviso.nivel === "bloqueado" ? "bg-red-900/40 text-red-200" : "bg-yellow-900/50 text-yellow-200"}`}><b>{aviso.titulo}</b><br />{aviso.texto}</p>
+            ) : null; })()}
+
+            <div className="mt-6 flex flex-wrap gap-2">
+              <button onClick={() => { salvarCandidato(); setMensagem("Candidato salvo na Mineração (fica neste navegador)."); }} className="rounded border border-green px-4 py-2 text-green">Salvar candidato</button>
+              <button onClick={() => { setCandidato(CANDIDATO_VAZIO); setMensagem("Formulário limpo para minerar outro produto."); }} className="rounded border border-slate-500 px-4 py-2 text-slate-200">Novo produto</button>
+              <button onClick={aprovarEnviarRadar} disabled={!podeAvancarMineracao(resultadoMineracao)} className={`rounded px-4 py-2 font-bold ${podeAvancarMineracao(resultadoMineracao) ? "bg-green text-slate-900" : "cursor-not-allowed bg-slate-700 text-slate-400"}`}>Aprovar produto e enviar ao Radar</button>
+            </div>
+            {!podeAvancarMineracao(resultadoMineracao) && <p className="mt-2 text-sm text-yellow-300">Trava: o botão só libera com CPA máximo e CPC máximo calculados e veredito “Fecha no papel”.</p>}
+            <p className="mt-2 text-xs text-slate-400">Aprovar aqui só manda o produto para o Radar (comissão líquida). Não publica campanha, não gasta dinheiro. Publicação continua manual, sem API aprovada — Módulos 2 (Oferta/Página), 3 (Criativos) e 4 (Campanha guiada) vêm depois, um por vez.</p>
+          </div>
+
+          {candidatos.length > 0 && (
+            <div className="mt-4 rounded bg-card p-4">
+              <h3 className="font-bold">Produtos minerados ({candidatos.length})</h3>
+              {candidatos.map((c) => (
+                <div key={c.id} className="mt-2 flex flex-wrap items-center gap-2 rounded bg-navy p-3 text-sm">
+                  <span className="font-bold">{c.nome || "(sem nome)"}</span>
+                  <span className="text-slate-400">{c.marketplace} · {c.plataformaTeste || "sem canal"} · {c.estado} · {c.veredito} · {c.atualizadoEm}</span>
+                  <button onClick={() => setCandidato(c)} className="rounded border border-green px-2 py-1 text-green">Carregar</button>
+                  <button onClick={() => { const lista = candidatos.filter((x) => x.id !== c.id); setCandidatos(lista); save("mineracaoCandidatos", lista); }} className="rounded border border-slate-500 px-2 py-1">Remover</button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -384,7 +597,7 @@ export default function Page() {
           {!produtoSel ? <p className="mt-2 text-slate-300">Escolha um produto no Radar primeiro, ou analise um anúncio na aba Achar anúncio.</p> : (
             <>
               <p className="mt-2">Produto: <b>{produtoSel.nome}</b> · Comissão {BRL(produtoSel.comissao)} por venda</p>
-              <p className="mt-1 text-sm text-yellow-200">Começa como TESTE: R$ {orcamento}/dia, até 3 dias, 3 criativos A/B/C. Corte: pausa quem gastar R$ 25 sem vender.</p>
+              <p className="mt-1 text-sm text-yellow-200">Começa como TESTE: R$ {orcamento}/dia, até 3 dias, 3 criativos A/B/C. Nível A: com R$ 25 sem vender, pausa para conferir política/link/clique/CPC (isso não prova que o produto não vende; validação é o Nível B).</p>
               <p className="mt-1 text-sm text-slate-300">Nada é publicado e nenhum dinheiro é gasto sem a sua aprovação aqui — e a publicação real só acontece com a Meta validada na tela Conexões.</p>
               <label className="mt-4 block text-sm">Orçamento por dia: R$ {orcamento}</label>
               <input type="range" min={10} max={100} step={5} value={orcamento} onChange={(e) => setOrcamento(Number(e.target.value))} className="w-full" />
@@ -410,7 +623,7 @@ export default function Page() {
               <h3 className="font-bold">{c.produtoNome} · {c.status} · R$ {c.orcamentoDia}/dia · {c.criadaEm}</h3>
               {c.criativos.map((cr) => (
                 <div key={cr.id} className="mt-2 rounded bg-navy p-3 text-sm">
-                  <p>Criativo {cr.nome}: gasto {BRL(cr.gasto)} · vendas {cr.vendas} · custo/venda {BRL(custoPorVenda(cr.gasto, cr.vendas))} {devePausarCriativo(cr.gasto, cr.vendas) && <span className="text-red-400 font-bold">— PAUSAR: gastou R$ 25 sem vender</span>}</p>
+                  <p>Criativo {cr.nome}: gasto {BRL(cr.gasto)} · vendas {cr.vendas} · custo/venda {BRL(custoPorVenda(cr.gasto, cr.vendas))} {devePausarCriativo(cr.gasto, cr.vendas) && <span className="text-red-400 font-bold">— PAUSAR E CONFERIR (Nível A): gastou R$ 25 sem vender — cheque política/link/clique/CPC; isso não prova que o produto não vende</span>}</p>
                   <div className="mt-2 flex gap-2"><button onClick={() => registrarResultado(c.id, cr.id, 10, 0)} className="rounded border border-slate-500 px-2 py-1">+ R$ 10 gasto</button><button onClick={() => registrarResultado(c.id, cr.id, 0, 1)} className="rounded border border-green px-2 py-1 text-green">+ 1 venda</button></div>
                 </div>
               ))}
@@ -422,7 +635,7 @@ export default function Page() {
               <p className="mt-1 text-sm text-slate-300">O gasto do Google entra no mesmo total acima: o lucro real é comissões recebidas − (gasto Meta + gasto Google). Anote aqui o que o Google Ads mostrar — o painel não lê o gasto sozinho.</p>
               {rascunhosGoogle.map((r) => (
                 <div key={r.id} className="mt-2 rounded bg-navy p-3 text-sm">
-                  <p>{r.produtoNome} ({r.status === "aprovado" ? "aprovado" : "rascunho"}): gasto {BRL(r.gasto)} · vendas {r.vendas} · custo/venda {BRL(custoPorVenda(r.gasto, r.vendas))} {devePausarCriativo(r.gasto, r.vendas) && <span className="text-red-400 font-bold">— PAUSAR: gastou R$ 25 sem vender</span>}</p>
+                  <p>{r.produtoNome} ({r.status === "aprovado" ? "aprovado" : "rascunho"}): gasto {BRL(r.gasto)} · vendas {r.vendas} · custo/venda {BRL(custoPorVenda(r.gasto, r.vendas))} {devePausarCriativo(r.gasto, r.vendas) && <span className="text-red-400 font-bold">— PAUSAR E CONFERIR (Nível A): gastou R$ 25 sem vender — cheque política/link/clique/CPC; isso não prova que o produto não vende</span>}</p>
                   <div className="mt-2 flex gap-2"><button onClick={() => registrarResultadoGoogle(r.id, 10, 0)} className="rounded border border-slate-500 px-2 py-1">+ R$ 10 gasto</button><button onClick={() => registrarResultadoGoogle(r.id, 0, 1)} className="rounded border border-green px-2 py-1 text-green">+ 1 venda</button></div>
                 </div>
               ))}
@@ -451,9 +664,11 @@ export default function Page() {
           <h2 className="text-xl font-bold">Método de Teste Validado</h2>
           <p className="mt-1 font-bold text-green">Regra de ouro: nada escala sem uma venda validada no teste.</p>
           <ol className="mt-3 list-decimal pl-5 text-slate-200">
-            <li>Teste pequeno: R$ {REGRAS.orcamentoDia}/dia, até {REGRAS.diasMaxTeste} dias, no máximo {BRL(gastoMaxTeste())}.</li>
+            <li><b>Gate 0 primeiro:</b> confira o canal antes do produto. Google Ads é o utilizável hoje; Meta está bloqueado para você (só rascunho, código preservado) e TikTok está não verificado.</li>
+            <li>Teste pequeno: R$ {REGRAS.orcamentoDia}/dia (histórico do método: até {REGRAS.diasMaxTeste} dias, {BRL(gastoMaxTeste())} de referência inicial), 1 canal por vez.</li>
             <li>3 criativos ao mesmo tempo: A, B e C.</li>
-            <li>Corte: pausa quem gastar R$ {REGRAS.corteSemVenda} sem vender.</li>
+            <li><b>Nível A — fumaça (R$ {REGRAS.nivelAFumaca}):</b> pausa para conferir quem gastar isso sem vender. Só reprova por política, link quebrado, zero clique qualificado ou CPC acima do CPC máximo. <b>R$ 25 não prova que o produto não vende.</b></li>
+            <li><b>Nível B — validação (1x a 2x a comissão líquida):</b> perda máxima pré-aprovada, calculada na Mineração para cada produto, antes de declarar o produto reprovado por falta de venda. Escolha 1x ou 2x antes de ligar e registre.</li>
             <li>Mantenha quem vende com custo menor que a comissão.</li>
             <li>Escale devagar, de R$ {REGRAS.passoEscala} em R$ {REGRAS.passoEscala} por dia, sempre com sua aprovação.</li>
           </ol>
@@ -518,7 +733,7 @@ export default function Page() {
 
           <div className="mt-4 rounded bg-card p-4">
             <h3 className="font-bold">Montar o rascunho da campanha (Pesquisa no Google)</h3>
-            <p className="mt-1 text-sm text-slate-300">Escolha o produto do Radar, cole o link da página de vendas e o painel monta títulos (até 30 letras), descrições (até 90 letras), palavras-chave e o orçamento do teste: R$ {googleOrcamento}/dia, até 3 dias, corte em R$ 25 sem venda — o mesmo Método de Teste Validado da Meta.</p>
+            <p className="mt-1 text-sm text-slate-300">Escolha o produto do Radar, cole o link da página de vendas e o painel monta títulos (até 30 letras), descrições (até 90 letras), palavras-chave e o orçamento do teste: R$ {googleOrcamento}/dia, até 3 dias, Nível A de R$ 25 (fumaça) e Nível B de 1x a 2x a comissão líquida — o Método em 2 níveis, começando pelo Google Ads.</p>
             <label className="mt-3 block text-sm text-slate-300">Produto do Radar</label>
             <select value={googleProdutoId} onChange={(e) => setGoogleProdutoId(e.target.value)} className="mt-1 w-full rounded bg-navy p-3">
               <option value="">Usar o produto da campanha atual / primeiro do Radar</option>
@@ -567,7 +782,7 @@ export default function Page() {
       {aba === "primeiro-teste" && (
         <section className="mt-6 rounded bg-card p-4">
           <h2 className="text-xl font-bold">Seu primeiro teste — passo a passo</h2>
-          <p className="mt-1 text-sm text-slate-300">Método de Teste Validado: R$ 20/dia, até 3 dias, no máximo R$ 60, 3 criativos A/B/C, corte em R$ 25 sem venda. Só escala depois da primeira venda validada. Nada é publicado e nenhum dinheiro é gasto sem a sua aprovação na tela Aprovar.</p>
+          <p className="mt-1 text-sm text-slate-300">Gate 0 primeiro (Google Ads ativo; Meta bloqueado/rascunho; TikTok não verificado). Método em 2 níveis: R$ 20/dia, 3 criativos A/B/C, Nível A R$ 25 de fumaça (não prova que não vende) e Nível B de 1x a 2x a comissão líquida para validar venda. Só escala depois da primeira venda validada. Nada é publicado e nenhum dinheiro é gasto sem a sua aprovação na tela Aprovar.</p>
           {(() => {
             const kiwifyOk = webhookStatus.kiwify?.status === "recebendo";
             const passos = [

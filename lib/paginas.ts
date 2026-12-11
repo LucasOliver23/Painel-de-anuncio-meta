@@ -69,6 +69,29 @@ export async function obterPagina(slug: string): Promise<PaginaPresell | null> {
   return memoria.get(slug) || null;
 }
 
+/**
+ * Exclui a página de verdade: tira do Supabase (se configurado) e da
+ * memória. Depois disso /p/<slug> devolve 404 — anúncio apontando para
+ * ela quebra, por isso a UI confirma forte antes de chamar.
+ * `excluida: false` = a página não existia (ou o Supabase recusou; nesse
+ * caso nada é fingido e a página continua onde estava).
+ */
+export async function excluirPagina(slug: string): Promise<{ excluida: boolean; persistencia: "supabase" | "memoria" }> {
+  const persistencia = persistenciaPaginas();
+  const existente = await obterPagina(slug);
+  if (!existente) return { excluida: false, persistencia };
+  const sb = supabaseServer();
+  if (sb) {
+    const { error } = await sb.from("paginas_presell").delete().eq("slug", slug);
+    if (error) {
+      console.error("[paginas] Falha ao excluir no Supabase:", error.message);
+      return { excluida: false, persistencia };
+    }
+  }
+  memoria.delete(slug);
+  return { excluida: true, persistencia };
+}
+
 export async function listarPaginas(): Promise<PaginaPresell[]> {
   const sb = supabaseServer();
   if (sb) {

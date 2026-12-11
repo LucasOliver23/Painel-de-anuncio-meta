@@ -8,6 +8,7 @@ import { calcularViabilidade, podeAvancarMineracao } from "../lib/mineracao";
 import { parseNumero, sanitizarUrl, slugify, type PaginaPresell } from "../lib/presell";
 import { ITENS_CHECKLIST_GATE0, avisoGate0, checklistsGate0Padrao, infoCanalGate0, normalizarChecklistsGate0, progressoGate0, type CanalGate0, type ChecklistsGate0 } from "../lib/gate0";
 import { load, save } from "../lib/store";
+import { formularioTemConteudo, removerPorId, removerPorSlug, selecaoAposExcluir } from "../lib/exclusao";
 import { supabase, supabaseConfigured } from "../lib/supabase";
 import type { AnuncioBiblioteca, AnuncioEncontrado, Aprendizado, Campanha, Conexao, GoogleAdsDraft, GoogleAdsStatusApi, MetaStatusApi, Produto, ProdutoCandidato, VendaReal, WebhookStatusApi } from "../lib/types";
 
@@ -120,6 +121,7 @@ export default function Page() {
   const [editBeneficios, setEditBeneficios] = useState("");
   const [editPreco, setEditPreco] = useState("");
   const [editCheckout, setEditCheckout] = useState("");
+  const [paginasSalvas, setPaginasSalvas] = useState<PaginaPresell[]>([]);
   const [gate0, setGate0] = useState<ChecklistsGate0>(() => normalizarChecklistsGate0(load("gate0Checklists", checklistsGate0Padrao())));
 
   useEffect(() => { save("produtos", produtos); }, [produtos]);
@@ -159,6 +161,12 @@ export default function Page() {
     setCarregandoStatus(false);
   }
 
+  // Lista de páginas próprias salvas no servidor (Supabase/memória).
+  useEffect(() => {
+    if (aba === "pagina") void carregarPaginasSalvas();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aba]);
+
   // Verifica de verdade sempre que abre Conexões, Resultados, Google Ads ou Primeiro teste.
   useEffect(() => {
     if (aba === "conexoes" || aba === "resultados" || aba === "primeiro-teste" || aba === "aprovar" || aba === "google-ads") void verificarConexoes();
@@ -181,6 +189,110 @@ export default function Page() {
 
   const entrarLocal = (nome: string) => { setUsuario(nome || "Lucas"); save("usuario", nome || "Lucas"); };
   const sair = () => { setUsuario(null); save("usuario", null); };
+
+  // --- Excluir rascunhos/produtos salvos (sempre com confirmação) ---
+  // Excluir aqui tira o item deste painel (navegador/Supabase das páginas).
+  // NÃO apaga campanha criada em ads.google.com, produto no marketplace,
+  // venda de webhook, configurações, Gate 0, conexões nem chaves.
+  const confirmarExcluir = (texto: string) => window.confirm(texto);
+  function confirmarExcluirTodos(quantidade: number, oQue: string): boolean {
+    if (!window.confirm(`Excluir TODOS os ${quantidade} ${oQue}?\n\nIsso apaga a lista inteira deste painel e não tem desfazer. Configurações, Gate 0, conexões e páginas publicadas NÃO são apagados por este botão.`)) return false;
+    return window.confirm(`Tem certeza mesmo? São ${quantidade} ${oQue} de uma vez.`);
+  }
+  function excluirProduto(prod: Produto) {
+    if (!confirmarExcluir(`Excluir o produto "${prod.nome}" do Radar?\n\nEle sai da lista deste painel (inclusive se for produto de exemplo) e não volta ao recarregar. Rascunhos já montados com ele continuam salvos até você excluir cada um.`)) return;
+    const lista = removerPorId(produtos, prod.id); setProdutos(lista); save("produtos", lista);
+    if (produtoSel?.id === prod.id) setProdutoSel(null);
+    setGoogleProdutoId((id) => selecaoAposExcluir(id, prod.id));
+    setPresellProdutoId((id) => selecaoAposExcluir(id, prod.id));
+    setProdutoBuscaId((id) => selecaoAposExcluir(id, prod.id));
+    setMensagem(`Produto excluído do Radar: ${prod.nome}.`);
+  }
+  function excluirTodosProdutos() {
+    if (produtos.length === 0 || !confirmarExcluirTodos(produtos.length, "produtos do Radar")) return;
+    setProdutos([]); save("produtos", []);
+    setProdutoSel(null); setGoogleProdutoId(""); setPresellProdutoId(""); setProdutoBuscaId("");
+    setMensagem("Todos os produtos do Radar foram excluídos deste painel. Você pode minerar/adicionar produtos de novo quando quiser.");
+  }
+  function excluirCandidato(c: ProdutoCandidato) {
+    if (!confirmarExcluir(`Excluir o candidato "${c.nome || "(sem nome)"}" da Mineração?\n\nEle sai da lista salva neste navegador e não volta ao recarregar.`)) return;
+    const lista = removerPorId(candidatos, c.id); setCandidatos(lista); save("mineracaoCandidatos", lista);
+    setMensagem(`Candidato excluído da Mineração: ${c.nome || "(sem nome)"}.`);
+  }
+  function excluirTodosCandidatos() {
+    if (candidatos.length === 0 || !confirmarExcluirTodos(candidatos.length, "candidatos da Mineração")) return;
+    setCandidatos([]); save("mineracaoCandidatos", []);
+    setMensagem("Todos os candidatos da Mineração foram excluídos. O formulário atual e o Gate 0 continuam como estavam.");
+  }
+  function limparFormularioMineracao() {
+    const temConteudo = formularioTemConteudo([candidato.nome, candidato.nicho, candidato.urlPaginaVendas, candidato.produtor, candidato.preco, candidato.comissaoValor, candidato.comissaoPercentual, candidato.cpcEstimado, candidato.regrasProdutor]);
+    if (temConteudo && !confirmarExcluir("Limpar o formulário da Mineração?\n\nOs campos preenchidos (rascunho atual) serão apagados. Os candidatos já salvos na lista abaixo continuam.")) return;
+    setCandidato(CANDIDATO_VAZIO); save("mineracaoRascunho", CANDIDATO_VAZIO);
+    setMensagem("Formulário da Mineração limpo. Pronto para minerar outro produto.");
+  }
+  function excluirCampanha(c: Campanha) {
+    if (!confirmarExcluir(`Excluir a campanha/teste "${c.produtoNome}" (${c.criadaEm})?\n\nEla sai do painel e os gasto/vendas anotados nela saem dos totais. Isso NÃO pausa nem apaga campanha criada no Gerenciador de Anúncios.`)) return;
+    const lista = removerPorId(campanhas, c.id); setCampanhas(lista); save("campanhas", lista);
+    setMensagem(`Campanha/teste excluída do painel: ${c.produtoNome}.`);
+  }
+  function excluirTodasCampanhas() {
+    if (campanhas.length === 0 || !confirmarExcluirTodos(campanhas.length, "campanhas/testes salvos")) return;
+    setCampanhas([]); save("campanhas", []);
+    setMensagem("Todas as campanhas/testes salvos foram excluídos do painel. Nada foi mexido no Gerenciador de Anúncios.");
+  }
+  function excluirRascunhoGoogle(r: GoogleAdsDraft) {
+    if (!confirmarExcluir(`Excluir o rascunho do Google Ads de "${r.produtoNome}" (${r.criadaEm})?\n\nEle sai do painel e o gasto/vendas anotados nele saem dos totais. Isso NÃO apaga campanha criada em ads.google.com.`)) return;
+    const lista = removerPorId(rascunhosGoogle, r.id); setRascunhosGoogle(lista); save("rascunhosGoogle", lista);
+    setMensagem(`Rascunho do Google Ads excluído: ${r.produtoNome}.`);
+  }
+  function excluirTodosRascunhosGoogle() {
+    if (rascunhosGoogle.length === 0 || !confirmarExcluirTodos(rascunhosGoogle.length, "rascunhos do Google Ads")) return;
+    setRascunhosGoogle([]); save("rascunhosGoogle", []);
+    setMensagem("Todos os rascunhos do Google Ads foram excluídos do painel. Nada foi mexido em ads.google.com.");
+  }
+  function excluirAprendizado(a: Aprendizado) {
+    if (!confirmarExcluir("Excluir esta anotação do diário de aprendizado?\n\nEla sai do painel e não volta ao recarregar.")) return;
+    const lista = removerPorId(aprendizados, a.id); setAprendizados(lista); save("aprendizados", lista);
+    setMensagem("Anotação do diário excluída.");
+  }
+  function excluirTodosAprendizados() {
+    if (aprendizados.length === 0 || !confirmarExcluirTodos(aprendizados.length, "anotações do diário")) return;
+    setAprendizados([]); save("aprendizados", []);
+    setMensagem("Diário de aprendizado limpo.");
+  }
+  function excluirAnuncioSalvo(a: AnuncioEncontrado) {
+    if (!confirmarExcluir(`Excluir o anúncio analisado "${a.titulo}" (${a.data})?\n\nEle sai da lista salva neste navegador.`)) return;
+    const lista = removerPorId(anunciosSalvos, a.id); setAnunciosSalvos(lista); save("anuncios", lista);
+    setMensagem("Anúncio analisado excluído.");
+  }
+  function excluirTodosAnunciosSalvos() {
+    if (anunciosSalvos.length === 0 || !confirmarExcluirTodos(anunciosSalvos.length, "anúncios analisados")) return;
+    setAnunciosSalvos([]); save("anuncios", []);
+    setMensagem("Todos os anúncios analisados foram excluídos.");
+  }
+  async function carregarPaginasSalvas() {
+    try {
+      const d = await fetch("/api/gerar-pagina").then((r) => r.json()).catch(() => null);
+      if (d && Array.isArray(d.paginas)) setPaginasSalvas(d.paginas as PaginaPresell[]);
+    } catch { /* mantém a lista atual */ }
+  }
+  async function excluirPaginaPropria(slug: string, nomeProduto: string) {
+    if (!window.confirm(`Excluir a página publicada /p/${slug} (${nomeProduto})?\n\nATENÇÃO: a página sai do ar de verdade (Supabase/memória). Se algum anúncio no Google Ads aponta para essa URL, ele vai cair em página não encontrada — pause o anúncio ou troque a URL final antes.\n\nNão tem desfazer.`)) return;
+    if (!window.confirm(`Tem certeza mesmo? A URL /p/${slug} vai parar de abrir.`)) return;
+    try {
+      const r = await fetch(`/api/gerar-pagina?slug=${encodeURIComponent(slug)}`, { method: "DELETE" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setPresellAviso(d.error || "Não consegui excluir a página. Nada foi excluído."); return; }
+      setPaginasSalvas((lista) => removerPorSlug(lista, slug));
+      if (paginaGerada?.slug === slug) {
+        setPaginaGerada(null); save("paginaGerada", null);
+        setEditHeadline(""); setEditSubheadline(""); setEditBeneficios(""); setEditPreco(""); setEditCheckout("");
+      }
+      setGoogleLandingUrl((url) => (url.endsWith(`/p/${slug}`) ? "" : url));
+      setPresellAviso("");
+      setMensagem(d.aviso || `Página /p/${slug} excluída e fora do ar.`);
+    } catch { setPresellAviso("Falha ao falar com o servidor para excluir a página. Nada foi excluído."); }
+  }
 
   async function chamarIa(prompt: string) {
     setCarregandoIa(true); setIaTexto("");
@@ -205,10 +317,6 @@ export default function Page() {
     setNovoNome(""); setNovoPreco(""); setNovaComissao(""); setNovoLink("");
     setMensagem("Produto adicionado ao Radar. Agora clique em Montar campanha com este produto.");
   }
-  function removerProduto(id: string) {
-    const lista = produtos.filter((x) => x.id !== id); setProdutos(lista); save("produtos", lista);
-  }
-
   async function aprovarCampanha() {
     if (!produtoSel) return;
     // Verifica a Meta DE VERDADE antes de aprovar: nada sobe sem validação.
@@ -339,6 +447,7 @@ export default function Page() {
       if (!r.ok) { setPresellAviso(d.error || "Não consegui gerar a página."); return; }
       const urlAbs = aplicarPaginaGerada(d.pagina as PaginaPresell, d.anuncios);
       setPresellAviso([d.aviso, `Fonte do texto: ${d.fonte}. Persistência: ${d.persistencia === "supabase" ? "Supabase (fica depois do redeploy)" : "só memória do servidor — sem Supabase configurado, a página some no redeploy"}. Confira a página no celular antes de anunciar.`].filter(Boolean).join(" "));
+      void carregarPaginasSalvas();
       setMensagem(`Página própria publicada: ${urlAbs} — já coloquei essa URL como link da campanha na aba Google Ads. Revise o texto antes de anunciar; nada foi publicado no Google nem gasto.`);
     } catch { setPresellAviso("Falha ao falar com o servidor para gerar a página. Tente de novo."); }
     setGerandoPagina(false);
@@ -360,6 +469,7 @@ export default function Page() {
       const d = await r.json();
       if (!r.ok) { setPresellAviso(d.error || "Não consegui salvar a edição."); return; }
       aplicarPaginaGerada(d.pagina as PaginaPresell, d.anuncios);
+      void carregarPaginasSalvas();
       setMensagem("Página própria atualizada. Abra Visualizar Página e confira no celular antes de anunciar.");
     } catch { setPresellAviso("Falha ao salvar a edição. Tente de novo."); }
   }
@@ -569,7 +679,7 @@ export default function Page() {
 
             <div className="mt-6 flex flex-wrap gap-2">
               <button onClick={() => { salvarCandidato(); setMensagem("Candidato salvo na Mineração (fica neste navegador)."); }} className="rounded border border-green px-4 py-2 text-green">Salvar candidato</button>
-              <button onClick={() => { setCandidato(CANDIDATO_VAZIO); setMensagem("Formulário limpo para minerar outro produto."); }} className="rounded border border-slate-500 px-4 py-2 text-slate-200">Novo produto</button>
+              <button onClick={limparFormularioMineracao} className="rounded border border-slate-500 px-4 py-2 text-slate-200">Limpar formulário</button>
               <button onClick={aprovarEnviarRadar} disabled={!podeAvancarMineracao(resultadoMineracao)} className={`rounded px-4 py-2 font-bold ${podeAvancarMineracao(resultadoMineracao) ? "bg-green text-slate-900" : "cursor-not-allowed bg-slate-700 text-slate-400"}`}>Aprovar produto e enviar ao Radar</button>
             </div>
             {!podeAvancarMineracao(resultadoMineracao) && <p className="mt-2 text-sm text-yellow-300">Trava: o botão só libera com CPA máximo e CPC máximo calculados e veredito “Fecha no papel”.</p>}
@@ -578,13 +688,13 @@ export default function Page() {
 
           {candidatos.length > 0 && (
             <div className="mt-4 rounded bg-card p-4">
-              <h3 className="font-bold">Produtos minerados ({candidatos.length})</h3>
+              <div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">Produtos minerados ({candidatos.length})</h3><button onClick={excluirTodosCandidatos} className="rounded border border-red-500 px-2 py-1 text-sm text-red-300">Excluir todos</button></div>
               {candidatos.map((c) => (
                 <div key={c.id} className="mt-2 flex flex-wrap items-center gap-2 rounded bg-navy p-3 text-sm">
                   <span className="font-bold">{c.nome || "(sem nome)"}</span>
                   <span className="text-slate-400">{c.marketplace} · {c.plataformaTeste || "sem canal"} · {c.estado} · {c.veredito} · {c.atualizadoEm}</span>
                   <button onClick={() => setCandidato(c)} className="rounded border border-green px-2 py-1 text-green">Carregar</button>
-                  <button onClick={() => { const lista = candidatos.filter((x) => x.id !== c.id); setCandidatos(lista); save("mineracaoCandidatos", lista); }} className="rounded border border-slate-500 px-2 py-1">Remover</button>
+                  <button onClick={() => excluirCandidato(c)} className="rounded border border-red-500 px-2 py-1 text-red-300">Excluir</button>
                 </div>
               ))}
             </div>
@@ -594,7 +704,13 @@ export default function Page() {
 
       {aba === "radar" && (
         <>
-        <section className="mt-6 grid gap-4 md:grid-cols-2">
+        <div className="mt-6 flex flex-wrap items-center gap-2">
+          <h2 className="font-bold">Produtos no Radar ({produtos.length})</h2>
+          {produtos.length > 0 && <button onClick={excluirTodosProdutos} className="rounded border border-red-500 px-3 py-1 text-sm text-red-300">Excluir todos</button>}
+          <span className="text-sm text-slate-400">Excluir tira o produto só deste painel — não apaga nada no marketplace.</span>
+        </div>
+        {produtos.length === 0 && <p className="mt-4 text-slate-300">Nenhum produto no Radar. Minere um produto na aba Mineração ou adicione abaixo.</p>}
+        <section className="mt-4 grid gap-4 md:grid-cols-2">
           {produtos.map((p) => (
             <article key={p.id} className="rounded bg-card p-4">
               <h2 className="font-bold">{p.nome}</h2>
@@ -604,7 +720,7 @@ export default function Page() {
               {p.link && <p className="mt-1 break-all text-xs text-slate-400">Link: {p.link}</p>}
               <button onClick={() => montarCampanha(p)} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">Montar campanha com este produto</button>
               <button onClick={() => { preencherPresell(p); setAba("pagina"); }} className="ml-2 mt-3 rounded border border-green px-3 py-2 text-sm text-green">Gerar página própria</button>
-              <button onClick={() => removerProduto(p.id)} className="ml-2 mt-3 rounded border border-slate-600 px-3 py-2 text-sm text-slate-300">Remover</button>
+              <button onClick={() => excluirProduto(p)} className="ml-2 mt-3 rounded border border-red-500 px-3 py-2 text-sm text-red-300">Excluir</button>
             </article>
           ))}
         </section>
@@ -653,7 +769,10 @@ export default function Page() {
           <p className="text-xs text-slate-400">Puxadas da Mineração quando o produto veio de lá. A IA e o modelo honesto obedecem a estas regras.</p>
           <textarea value={presellRegras} onChange={(e) => setPresellRegras(e.target.value)} rows={4} placeholder="Ex.: apresentar-se como Representante Comercial / Afiliado Autorizado; sem promessas de prazo; sem desconto próprio; preço tabelado oficial." className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
 
-          <button onClick={() => void gerarPaginaPropria()} disabled={gerandoPagina} className="mt-4 rounded bg-green px-5 py-3 font-bold text-slate-900">{gerandoPagina ? "Gerando página…" : "Gerar e Publicar Página Própria"}</button>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button onClick={() => void gerarPaginaPropria()} disabled={gerandoPagina} className="rounded bg-green px-5 py-3 font-bold text-slate-900">{gerandoPagina ? "Gerando página…" : "Gerar e Publicar Página Própria"}</button>
+            <button onClick={() => { if (formularioTemConteudo([presellNome, presellUrlOriginal, presellCheckout, presellRegras]) && !confirmarExcluir("Limpar os campos do gerador de página?\n\nIsso só limpa o formulário — a página já publicada continua no ar até você excluir na lista abaixo.")) return; setPresellProdutoId(""); setPresellNome(""); setPresellNicho(""); setPresellPreco(""); setPresellUrlOriginal(""); setPresellCheckout(""); setPresellSlug(""); setPresellRegras(""); setMensagem("Campos do gerador limpos. A página publicada, se houver, continua no ar."); }} className="rounded border border-slate-500 px-4 py-3 text-slate-200">Limpar campos</button>
+          </div>
           {presellAviso && <p className="mt-3 rounded bg-yellow-900/50 p-3 text-sm text-yellow-200">{presellAviso}</p>}
 
           {paginaGerada && (
@@ -666,7 +785,9 @@ export default function Page() {
                 <button onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/p/${paginaGerada.slug}`).then(() => setMensagem("URL da página própria copiada. Cole como URL final no Google Ads.")).catch(() => setMensagem("Não consegui copiar sozinho. Selecione a URL acima e copie com Ctrl+C."))} className="rounded bg-green px-4 py-2 font-bold text-slate-900">Copiar URL</button>
                 <a href={`/p/${paginaGerada.slug}`} target="_blank" rel="noreferrer" className="rounded border border-green px-4 py-2 text-green">Visualizar Página</a>
                 <button onClick={() => setAba("google-ads")} className="rounded border border-slate-500 px-4 py-2 text-slate-200">Ir para Google Ads</button>
+                <button onClick={() => void excluirPaginaPropria(paginaGerada.slug, paginaGerada.produto)} className="rounded border border-red-500 px-4 py-2 text-red-300">Excluir esta página</button>
               </div>
+              <p className="mt-2 text-xs text-red-300">Excluir tira a URL do ar. Se um anúncio aponta para ela, pause o anúncio ou troque a URL final antes.</p>
 
               <h3 className="mt-6 font-bold">Editor Rápido</h3>
               <p className="text-sm text-slate-400">Ajuste e salve — a página pública atualiza sem redeploy (com Supabase; sem ele, vale enquanto o servidor não reiniciar).</p>
@@ -681,6 +802,23 @@ export default function Page() {
               <button onClick={() => void salvarEdicaoPagina()} className="mt-4 rounded border border-green px-4 py-2 text-green">Salvar edição da página</button>
             </div>
           )}
+
+          <div className="mt-6 rounded bg-navy p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-bold">Páginas próprias salvas ({paginasSalvas.length})</h3>
+              <button onClick={() => void carregarPaginasSalvas()} className="rounded border border-slate-500 px-2 py-1 text-sm text-slate-200">Atualizar lista</button>
+            </div>
+            <p className="mt-1 text-sm text-slate-400">Páginas guardadas no servidor (Supabase, ou memória se o Supabase não estiver configurado). Excluir é uma por uma, com confirmação forte, porque a URL sai do ar — por isso aqui não tem “Excluir todos”.</p>
+            {paginasSalvas.length === 0 && <p className="mt-2 text-sm text-slate-300">Nenhuma página salva encontrada no servidor agora. Gere uma acima.</p>}
+            {paginasSalvas.map((pg) => (
+              <div key={pg.slug} className="mt-2 flex flex-wrap items-center gap-2 rounded bg-card p-3 text-sm">
+                <span className="font-bold">{pg.produto}</span>
+                <span className="break-all text-slate-400">/p/{pg.slug} · {BRL(pg.preco)} · {pg.persistencia === "supabase" ? "Supabase" : "memória do servidor"}</span>
+                <a href={`/p/${pg.slug}`} target="_blank" rel="noreferrer" className="rounded border border-green px-2 py-1 text-green">Visualizar</a>
+                <button onClick={() => void excluirPaginaPropria(pg.slug, pg.produto)} className="rounded border border-red-500 px-2 py-1 text-red-300">Excluir</button>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 
@@ -722,7 +860,17 @@ export default function Page() {
           <textarea value={anuncioTexto} onChange={(e) => setAnuncioTexto(e.target.value)} placeholder="Cole aqui o texto do anúncio encontrado" rows={5} className="mt-2 w-full rounded bg-navy p-3" />
           <button onClick={() => analisarAnuncio()} disabled={carregandoIa} className="mt-3 rounded bg-green px-4 py-2 font-bold text-slate-900">{carregandoIa ? "Analisando…" : "Analisar e criar versão melhorada"}</button>
           {iaTexto && <pre className="mt-4 whitespace-pre-wrap rounded bg-navy p-3 text-sm">{iaTexto}</pre>}
-          {anunciosSalvos.length > 0 && <div className="mt-4"><h3 className="font-bold">Anúncios analisados</h3>{anunciosSalvos.map((a) => <p key={a.id} className="text-sm text-slate-300">{a.titulo} · {a.diasNoAr} dias no ar · {a.data}</p>)}</div>}
+          {anunciosSalvos.length > 0 && (
+            <div className="mt-4">
+              <div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">Anúncios analisados ({anunciosSalvos.length})</h3><button onClick={excluirTodosAnunciosSalvos} className="rounded border border-red-500 px-2 py-1 text-sm text-red-300">Excluir todos</button></div>
+              {anunciosSalvos.map((a) => (
+                <div key={a.id} className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+                  <span>{a.titulo} · {a.diasNoAr} dias no ar · {a.data}</span>
+                  <button onClick={() => excluirAnuncioSalvo(a)} className="rounded border border-red-500 px-2 py-1 text-red-300">Excluir</button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -747,6 +895,18 @@ export default function Page() {
               {iaTexto && <pre className="mt-3 whitespace-pre-wrap rounded bg-navy p-3 text-sm">{iaTexto}</pre>}
             </>
           )}
+          {campanhas.length > 0 && (
+            <div className="mt-6 rounded bg-navy p-4">
+              <div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">Campanhas/testes salvos ({campanhas.length})</h3><button onClick={excluirTodasCampanhas} className="rounded border border-red-500 px-2 py-1 text-sm text-red-300">Excluir todos</button></div>
+              <p className="mt-1 text-sm text-slate-400">Excluir tira a campanha só deste painel — não pausa nem apaga nada no Gerenciador de Anúncios.</p>
+              {campanhas.map((c) => (
+                <div key={c.id} className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                  <span><b>{c.produtoNome}</b> · {c.status} · R$ {c.orcamentoDia}/dia · {c.criadaEm}</span>
+                  <button onClick={() => excluirCampanha(c)} className="rounded border border-red-500 px-2 py-1 text-red-300">Excluir</button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -758,9 +918,10 @@ export default function Page() {
             <div className="rounded bg-card p-4"><p className="text-sm text-slate-400">Lucro</p><p className="text-xl font-bold">{BRL(totais.lucro)}</p></div>
           </div>
           {campanhas.length === 0 && <p className="mt-4 text-slate-300">Nenhuma campanha ainda. Monte uma no Radar.</p>}
+          {campanhas.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-2"><h3 className="font-bold">Campanhas/testes ({campanhas.length})</h3><button onClick={excluirTodasCampanhas} className="rounded border border-red-500 px-2 py-1 text-sm text-red-300">Excluir todos</button></div>}
           {campanhas.map((c) => (
             <article key={c.id} className="mt-4 rounded bg-card p-4">
-              <h3 className="font-bold">{c.produtoNome} · {c.status} · R$ {c.orcamentoDia}/dia · {c.criadaEm}</h3>
+              <div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">{c.produtoNome} · {c.status} · R$ {c.orcamentoDia}/dia · {c.criadaEm}</h3><button onClick={() => excluirCampanha(c)} className="rounded border border-red-500 px-2 py-1 text-sm text-red-300">Excluir</button></div>
               {c.criativos.map((cr) => (
                 <div key={cr.id} className="mt-2 rounded bg-navy p-3 text-sm">
                   <p>Criativo {cr.nome}: gasto {BRL(cr.gasto)} · vendas {cr.vendas} · custo/venda {BRL(custoPorVenda(cr.gasto, cr.vendas))} {devePausarCriativo(cr.gasto, cr.vendas) && <span className="text-red-400 font-bold">— PAUSAR E CONFERIR (Nível A): gastou R$ 25 sem vender — cheque política/link/clique/CPC; isso não prova que o produto não vende</span>}</p>
@@ -771,12 +932,12 @@ export default function Page() {
           ))}
           {rascunhosGoogle.length > 0 && (
             <div className="mt-6 rounded bg-card p-4">
-              <h3 className="font-bold">Google Ads — gasto e vendas (anote como o Google Ads mostra)</h3>
+              <div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">Google Ads — gasto e vendas (anote como o Google Ads mostra)</h3><button onClick={excluirTodosRascunhosGoogle} className="rounded border border-red-500 px-2 py-1 text-sm text-red-300">Excluir todos os rascunhos</button></div>
               <p className="mt-1 text-sm text-slate-300">O gasto do Google entra no mesmo total acima: o lucro real é comissões recebidas − (gasto Meta + gasto Google). Anote aqui o que o Google Ads mostrar — o painel não lê o gasto sozinho.</p>
               {rascunhosGoogle.map((r) => (
                 <div key={r.id} className="mt-2 rounded bg-navy p-3 text-sm">
                   <p>{r.produtoNome} ({r.status === "aprovado" ? "aprovado" : "rascunho"}): gasto {BRL(r.gasto)} · vendas {r.vendas} · custo/venda {BRL(custoPorVenda(r.gasto, r.vendas))} {devePausarCriativo(r.gasto, r.vendas) && <span className="text-red-400 font-bold">— PAUSAR E CONFERIR (Nível A): gastou R$ 25 sem vender — cheque política/link/clique/CPC; isso não prova que o produto não vende</span>}</p>
-                  <div className="mt-2 flex gap-2"><button onClick={() => registrarResultadoGoogle(r.id, 10, 0)} className="rounded border border-slate-500 px-2 py-1">+ R$ 10 gasto</button><button onClick={() => registrarResultadoGoogle(r.id, 0, 1)} className="rounded border border-green px-2 py-1 text-green">+ 1 venda</button></div>
+                  <div className="mt-2 flex flex-wrap gap-2"><button onClick={() => registrarResultadoGoogle(r.id, 10, 0)} className="rounded border border-slate-500 px-2 py-1">+ R$ 10 gasto</button><button onClick={() => registrarResultadoGoogle(r.id, 0, 1)} className="rounded border border-green px-2 py-1 text-green">+ 1 venda</button><button onClick={() => excluirRascunhoGoogle(r)} className="rounded border border-red-500 px-2 py-1 text-red-300">Excluir rascunho</button></div>
                 </div>
               ))}
             </div>
@@ -795,7 +956,17 @@ export default function Page() {
               </>
             )}
           </div>
-          <div className="mt-6 rounded bg-card p-4"><h3 className="font-bold">Diário de aprendizado da IA</h3><p className="text-sm text-slate-400">Cada erro e acerto registrado aqui influencia a próxima campanha.</p>{aprendizados.map((a) => <p key={a.id} className="mt-2 text-sm">{a.tipo === "erro" ? "❌" : "✅"} {a.texto} <span className="text-slate-500">({a.data})</span></p>)}</div>
+          <div className="mt-6 rounded bg-card p-4">
+            <div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">Diário de aprendizado da IA ({aprendizados.length})</h3>{aprendizados.length > 0 && <button onClick={excluirTodosAprendizados} className="rounded border border-red-500 px-2 py-1 text-sm text-red-300">Excluir todos</button>}</div>
+            <p className="text-sm text-slate-400">Cada erro e acerto registrado aqui influencia a próxima campanha.</p>
+            {aprendizados.length === 0 && <p className="mt-2 text-sm text-slate-300">Diário vazio.</p>}
+            {aprendizados.map((a) => (
+              <div key={a.id} className="mt-2 flex flex-wrap items-start gap-2 text-sm">
+                <span className="flex-1">{a.tipo === "erro" ? "❌" : "✅"} {a.texto} <span className="text-slate-500">({a.data})</span></span>
+                <button onClick={() => excluirAprendizado(a)} className="rounded border border-red-500 px-2 py-1 text-red-300">Excluir</button>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 
@@ -893,7 +1064,8 @@ export default function Page() {
 
           {rascunhosGoogle.length > 0 && (
             <div className="mt-4">
-              <h3 className="font-bold">Rascunhos do Google Ads ({rascunhosGoogle.length}) — nenhum foi criado no Google ainda</h3>
+              <div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">Rascunhos do Google Ads ({rascunhosGoogle.length}) — nenhum foi criado no Google ainda</h3><button onClick={excluirTodosRascunhosGoogle} className="rounded border border-red-500 px-2 py-1 text-sm text-red-300">Excluir todos</button></div>
+              <p className="mt-1 text-sm text-slate-400">Excluir tira o rascunho só deste painel — não apaga campanha criada em ads.google.com.</p>
               {rascunhosGoogle.map((r) => (
                 <article key={r.id} className="mt-3 rounded bg-card p-4">
                   <p className="font-bold">{r.produtoNome} · {r.status === "aprovado" ? "✅ Aprovado (rascunho — crie em ads.google.com)" : "Rascunho"} · R$ {r.orcamentoDia}/dia · {r.criadaEm}</p>
@@ -909,6 +1081,7 @@ export default function Page() {
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button onClick={() => copiarRascunhoGoogle(r)} className="rounded bg-green px-4 py-2 font-bold text-slate-900">Copiar rascunho</button>
                     {r.status !== "aprovado" && <button onClick={() => aprovarRascunhoGoogle(r.id)} className="rounded border border-green px-4 py-2 text-green">Aprovar rascunho</button>}
+                    <button onClick={() => excluirRascunhoGoogle(r)} className="rounded border border-red-500 px-4 py-2 text-red-300">Excluir rascunho</button>
                   </div>
                   <p className="mt-2 text-xs text-slate-400">Aprovar aqui não cria a campanha no Google sozinho. Depois de aprovar, copie o rascunho e crie a campanha de Pesquisa em ads.google.com — depois anote o gasto e as vendas na tela Resultados.</p>
                 </article>

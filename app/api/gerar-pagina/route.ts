@@ -10,7 +10,7 @@ import {
   templatePresell, validarConteudoPresell,
   type ConteudoPresell, type DadosProdutoPresell, type PaginaPresell,
 } from "../../../lib/presell";
-import { listarPaginas, obterPagina, persistenciaPaginas, salvarPagina } from "../../../lib/paginas";
+import { excluirPagina, listarPaginas, obterPagina, persistenciaPaginas, salvarPagina } from "../../../lib/paginas";
 
 export const dynamic = "force-dynamic";
 
@@ -180,3 +180,14 @@ async function editar(req: NextRequest) {
 
 export const PUT = editar;
 export const PATCH = editar;
+
+// DELETE ?slug=... — tira a página do ar (Supabase/memória).
+// Depois disso /p/<slug> devolve 404: anúncio apontando para ela quebra.
+export async function DELETE(req: NextRequest) {
+  const slugBruto = req.nextUrl.searchParams.get("slug") || "";
+  const slug = slugify(slugBruto);
+  if (!slugBruto || !slug) return NextResponse.json({ error: "Informe o slug da página para excluir: DELETE /api/gerar-pagina?slug=..." }, { status: 400 });
+  const resultado = await excluirPagina(slug);
+  if (!resultado.excluida) return NextResponse.json({ error: "Página não encontrada (ou o banco recusou a exclusão). Nada foi excluído.", persistencia: resultado.persistencia, slug }, { status: 404 });
+  return NextResponse.json({ excluida: true, persistencia: resultado.persistencia, slug, aviso: `Página /p/${slug} excluída e fora do ar. Se algum anúncio apontava para ela, pause ou troque a URL final.` });
+}

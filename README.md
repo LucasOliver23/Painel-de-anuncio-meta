@@ -275,3 +275,24 @@ Tema claro profissional, mobile-first, sem bibliotecas pesadas (FAQ com `<detail
 
 - Inputs numéricos aceitam **vírgula e ponto** (`0,55` = `0.55`, `297,00` = `297.00`, `1.234,56` também) em preço/comissão/CPC/CVR/reembolso/taxas e no Radar.
 - URLs coladas em markdown (`[url](url)`) são **limpas automaticamente** nos campos de URL da Mineração, Radar, Google Ads e do gerador.
+
+## Excluir rascunhos e produtos salvos (novo, 2026-12-11)
+
+Pedido do Lucas: tudo que fica salvo no painel tem opção de **Excluir**, sempre com confirmação antes — nada é apagado sozinho e não tem desfazer.
+
+| Onde | O que dá para excluir |
+|---|---|
+| **Radar** | Cada produto (inclusive os de exemplo) + **Excluir todos** (confirmação dupla) |
+| **Mineração** | Cada candidato salvo + **Excluir todos**; **Limpar formulário** apaga o rascunho atual dos campos (pede confirmação se estiver preenchido) |
+| **Página própria** | **Excluir esta página** e a lista **Páginas próprias salvas** (do servidor), uma por uma com confirmação forte. **Não tem “Excluir todos” aqui de propósito**: excluir tira a URL `/p/<slug>` do ar de verdade (Supabase/memória, via `DELETE /api/gerar-pagina?slug=...`) — se um anúncio aponta para ela, pause o anúncio ou troque a URL final antes. **Limpar campos** só limpa o formulário, a página publicada continua no ar |
+| **Achar anúncio** | Cada anúncio analisado salvo + **Excluir todos** |
+| **Aprovar / Resultados** | Cada campanha/teste salvo + **Excluir todos** |
+| **Google Ads / Resultados** | Cada rascunho de campanha + **Excluir todos** |
+| **Resultados → Diário** | Cada anotação do diário de aprendizado + **Excluir todos** |
+
+Regras da exclusão:
+
+- Excluir remove do estado e do **localStorage** (ou do Supabase, no caso das páginas) — **não volta ao recarregar**. Excluir todos os produtos/anotações também não traz os exemplos de volta.
+- Se o produto excluído estava selecionado na Página própria, no Google Ads, na busca da Biblioteca ou na campanha em aprovação, a seleção é limpa com segurança.
+- Excluir campanha/rascunho também tira o gasto/vendas anotados nele dos totais de Resultados.
+- **Excluir aqui NÃO apaga nada fora do painel**: campanha criada em ads.google.com ou no Gerenciador de Anúncios, produto no marketplace e venda recebida por webhook continuam onde estão. Configurações, checklist do Gate 0, conexões e chaves **não** são apagados por nenhum botão de excluir.

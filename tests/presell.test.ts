@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  anunciosDaPagina, contemPromessaTesteGratuito, extrairTextoHtml, faqParaTexto,
+  anunciosDaPagina, aplicarFatosPresell, contemPromessaTesteGratuito,
+  extrairFatosPagina, extrairTextoHtml, faqParaTexto,
   limparPromessas, parseNumero, sanitizarConteudoPresell, sanitizarFaqPresell,
   sanitizarPaginaPresell, sanitizarUrl, selecionarPaginaSalva, slugify,
   templatePresell, textoParaFaq, validarConteudoPresell, type PaginaPresell,
@@ -221,5 +222,124 @@ describe("visual da presell (regressão do botão branco)", () => {
     expect(page).toContain('color: "#ffffff"');
     expect(page).toContain('rel="nofollow sponsored"');
     expect(page).toContain("Garantir Acesso Agora");
+  });
+});
+
+
+describe("página completa: extração de fatos e planos (2026-12-12)", () => {
+  // Texto no formato que extrairTextoHtml devolve da página do produtor
+  // (fatos públicos; a página própria reescreve, não copia layout/imagem).
+  const textoProdutor = [
+    "Aprenda a fazer Desenhos Realistas do Zero",
+    "Para quem é o curso?",
+    "É indicado para quem quer realmente aprender todo o processo de um desenho realista, sem noção nenhuma de desenho.",
+    "Para quem adora estudar no conforto de casa ou em qualquer lugar, pelo computador, celular e tablet.",
+    "O que Você ira Aprender",
+    "➤ Materiais e Referência",
+    "Tudo a respeito de material, do básico ao avançado, com material escolar acessível.",
+    "➤ Esboço",
+    "Técnicas para esboçar qualquer coisa, começando do absoluto zero.",
+    "➤ Olhos e Boca",
+    "Um nível mais elevado, aprendido aos poucos, em partes.",
+    "Bônus Aulas Adicionais",
+    "23 Aulas Antigas que foram Removidas da Grade",
+    "+ de 255 aulas",
+    "Com o total de 281 Horas de Aulas Oficiais",
+    "Escolha um Plano Abaixo",
+    "Plano Vitalício",
+    "Curso Completo para sempre teu com Atualizações Gratuitas.",
+    "12 x R$ 34,13 ou",
+    "R$ 330 a vista",
+    "Plano Bienal",
+    "Curso Completo por 2 Anos, com Atualizações Gratuitas",
+    "12 x R$ 18,62 ou",
+    "R$ 180 a vista",
+    "PERGUNTAS FREQUENTES",
+  ].join("\n");
+  const dadosDesenhando = {
+    produto: "Desenhando sem Dom", nicho: "Ensino / Desenho", preco: 330, garantiaDias: 7,
+    checkoutUrl: "https://go.hotmart.com/U108908800C?ap=80a0",
+    checkoutUrl2: "https://go.hotmart.com/U108908800C?ap=ca82",
+    plano2: { nome: "Plano Bienal", preco: 180 },
+  };
+
+  it("extrai módulos, para quem, destaques e os dois planos com parcelamento", () => {
+    const fatos = extrairFatosPagina(textoProdutor);
+    expect(fatos.modulos.map((m) => m.titulo)).toEqual(["Materiais e Referência", "Esboço", "Olhos e Boca"]);
+    expect(fatos.para_quem.length).toBeGreaterThanOrEqual(2);
+    expect(fatos.destaques.join(" ")).toContain("255 aulas");
+    expect(fatos.destaques.join(" ")).toContain("281 horas");
+    expect(fatos.planos).toHaveLength(2);
+    expect(fatos.planos[0]).toMatchObject({ nome: "Plano Vitalício", preco: 330, parcelamento: "12x de R$ 34,13" });
+    expect(fatos.planos[1]).toMatchObject({ nome: "Plano Bienal", preco: 180, parcelamento: "12x de R$ 18,62" });
+  });
+
+  it("cada plano aponta para o checkout de afiliado certo", () => {
+    const c = aplicarFatosPresell(
+      templatePresell(dadosDesenhando), extrairFatosPagina(textoProdutor), dadosDesenhando,
+    );
+    expect(c.planos).toHaveLength(2);
+    expect(c.planos[0].destaque).toBe(true);
+    expect(c.planos[0].checkout_url).toBe("https://go.hotmart.com/U108908800C?ap=80a0");
+    expect(c.planos[1].checkout_url).toBe("https://go.hotmart.com/U108908800C?ap=ca82");
+    expect(c.condicao_pagamento).toContain("12x de R$ 34,13");
+    expect(c.modulos.length).toBe(3);
+    expect(JSON.stringify(c).toLowerCase()).not.toContain("teste gratuito");
+  });
+
+  it("sem checkout do 2º plano, ele fica sem botão direto (nunca checkout errado)", () => {
+    const c = aplicarFatosPresell(
+      templatePresell(dadosDesenhando), extrairFatosPagina(textoProdutor),
+      { ...dadosDesenhando, checkoutUrl2: undefined, plano2: undefined },
+    );
+    expect(c.planos[1].checkout_url).toBe("");
+    expect(c.planos[0].checkout_url).toContain("ap=80a0");
+  });
+
+  it("plano com preço que não bate com o oficial cadastrado é descartado", () => {
+    const c = aplicarFatosPresell(
+      templatePresell(dados), extrairFatosPagina(textoProdutor),
+      { ...dados, checkoutUrl: "https://go.hotmart.com/X108906960B?ap=7100" },
+    );
+    expect(c.planos).toEqual([]); // 350 Cifras continua plano único
+  });
+
+  it("plano manual do gerador funciona sem extração", () => {
+    const c = aplicarFatosPresell(
+      templatePresell(dadosDesenhando),
+      { destaques: [], modulos: [], para_quem: [], planos: [] },
+      dadosDesenhando,
+    );
+    expect(c.planos.map((pl) => pl.preco)).toEqual([330, 180]);
+    expect(c.planos[1].checkout_url).toContain("ap=ca82");
+  });
+
+  it("página antiga salva sem campos novos abre sanitizada com arrays vazios", () => {
+    const velho = { ...templatePresell(dados) } as Record<string, unknown>;
+    delete velho.destaques; delete velho.para_quem; delete velho.modulos; delete velho.planos;
+    const c = sanitizarConteudoPresell(velho as never);
+    expect(c.planos).toEqual([]);
+    expect(c.modulos).toEqual([]);
+    expect(c.headline).toBeTruthy();
+  });
+
+  it("IA com planos inventados (preço diferente do oficial) não entra", () => {
+    const c = validarConteudoPresell({
+      planos: [{ nome: "Plano X", preco: 99, parcelamento: "12x de R$ 9,90" }],
+      modulos: [{ titulo: "Módulo inventado", descricao: "x" }],
+    }, dados);
+    expect(c.planos).toEqual([]);
+  });
+
+  it("página pública tem hero, planos, CTA fixo e rel sponsored", async () => {
+    const { readFileSync } = await import("fs");
+    const page = readFileSync(new URL("../app/p/[slug]/page.tsx", import.meta.url), "utf8");
+    expect(page).toContain("Para quem é este material");
+    expect(page).toContain("O que você vai aprender");
+    expect(page).toContain("Escolha o seu plano");
+    expect(page).toContain("fixed inset-x-0 bottom-0");
+    expect(page).not.toContain("go.hotmart.com/U108908800C"); // nada hardcoded do produtor
+    const painel = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+    expect(painel).toContain("Checkout de Afiliado do 2º Plano");
   });
 });

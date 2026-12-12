@@ -5,12 +5,28 @@ import { gerarAnuncioGoogle } from "./anuncio-google";
 
 export interface BeneficioPresell { titulo: string; descricao: string }
 export interface FaqPresell { pergunta: string; resposta: string }
+export interface ModuloPresell { titulo: string; descricao: string }
+export interface PlanoPresell {
+  nome: string;
+  preco: number;
+  preco_exibido: string;
+  parcelamento: string;
+  descricao: string;
+  /** Checkout de afiliado DESTE plano; vazio = sem botão direto (nunca chutar link). */
+  checkout_url: string;
+  destaque: boolean;
+}
 export interface ConteudoPresell {
   titulo_pagina: string;
   headline: string;
   subheadline: string;
   badge_destaque: string;
   beneficios: BeneficioPresell[];
+  /** Chips do hero com fatos curtos (ex.: "+255 aulas"). Vazio em página antiga. */
+  destaques: string[];
+  para_quem: string[];
+  modulos: ModuloPresell[];
+  planos: PlanoPresell[];
   o_que_voce_recebe: string[];
   preco_exibido: string;
   condicao_pagamento: string;
@@ -69,7 +85,7 @@ export function slugify(nome: string): string {
 }
 
 export function formatarPreco(preco: number): string {
-  return preco.toLocaleString("pt-BR", { currency: "BRL", style: "currency" });
+  return preco.toLocaleString("pt-BR", { currency: "BRL", style: "currency" }).replace(/\u00a0/g, " ");
 }
 
 const AVISO_PADRAO =
@@ -178,6 +194,55 @@ export function textoParaFaq(texto: string): FaqPresell[] {
  * que a regeneração falhe. Preserva o conteúdo legítimo (não troca por
  * template): só reescreve promessas proibidas e o FAQ de teste gratuito.
  */
+function sanitizarPlanos(bruto: unknown): PlanoPresell[] {
+  if (!Array.isArray(bruto)) return [];
+  const out: PlanoPresell[] = [];
+  for (const item of bruto) {
+    const x = (item || {}) as Record<string, unknown>;
+    const preco = parseNumero(typeof x.preco === "number" || typeof x.preco === "string" ? x.preco : String(x.preco_exibido ?? ""));
+    const nome = limparPromessas(String(x.nome || "")).slice(0, 60).trim();
+    if (!nome || !preco || preco <= 0) continue;
+    if (out.some((pl) => pl.nome.toLowerCase() === nome.toLowerCase() && Math.abs(pl.preco - preco) < 0.01)) continue;
+    const checkout = sanitizarUrl(String(x.checkout_url || ""));
+    out.push({
+      nome,
+      preco,
+      preco_exibido: formatarPreco(preco),
+      parcelamento: limparPromessas(String(x.parcelamento || "")).slice(0, 80).trim(),
+      descricao: limparPromessas(String(x.descricao || "")).slice(0, 240).trim(),
+      checkout_url: /^https?:\/\//i.test(checkout) ? checkout : "",
+      destaque: Boolean(x.destaque),
+    });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+function sanitizarModulos(bruto: unknown): ModuloPresell[] {
+  if (!Array.isArray(bruto)) return [];
+  return bruto
+    .map((item) => {
+      const x = (item || {}) as Record<string, unknown>;
+      return {
+        titulo: limparPromessas(String(x.titulo || "")).slice(0, 90).trim(),
+        descricao: limparPromessas(String(x.descricao || "")).slice(0, 300).trim(),
+      };
+    })
+    .filter((m) => m.titulo)
+    .slice(0, 16);
+}
+
+function sanitizarLista(bruto: unknown, maxItens: number, maxChars: number): string[] {
+  if (!Array.isArray(bruto)) return [];
+  const out: string[] = [];
+  for (const item of bruto) {
+    const t = limparPromessas(String(item || "")).slice(0, maxChars).trim();
+    if (t && !out.includes(t)) out.push(t);
+    if (out.length >= maxItens) break;
+  }
+  return out;
+}
+
 export function sanitizarConteudoPresell(c: ConteudoPresell): ConteudoPresell {
   const base = (c || {}) as ConteudoPresell;
   const garantia = base.garantia_dias > 0 && base.garantia_dias <= 90 ? Math.round(base.garantia_dias) : 7;
@@ -194,6 +259,12 @@ export function sanitizarConteudoPresell(c: ConteudoPresell): ConteudoPresell {
     beneficios: (Array.isArray(base.beneficios) ? base.beneficios : []).map((b) => ({
       titulo: limparPromessas(b?.titulo || ""), descricao: limparPromessas(b?.descricao || ""),
     })).filter((b) => b.titulo && b.descricao),
+    // Campos novos (2026-12-12): página antiga salva sem eles abre igual,
+    // só sem as seções extras — o visual novo vale para todas.
+    destaques: sanitizarLista(base.destaques, 5, 60),
+    para_quem: sanitizarLista(base.para_quem, 6, 220),
+    modulos: sanitizarModulos(base.modulos),
+    planos: sanitizarPlanos(base.planos),
     o_que_voce_recebe: (Array.isArray(base.o_que_voce_recebe) ? base.o_que_voce_recebe : [])
       .map((x) => limparPromessas(String(x || ""))).filter(Boolean),
     preco_exibido: limparPromessas(base.preco_exibido || ""),
@@ -239,6 +310,11 @@ export interface DadosProdutoPresell {
   preco: number;
   regrasProdutor?: string;
   garantiaDias?: number;
+  /** Checkout de afiliado do plano principal (preço cadastrado). */
+  checkoutUrl?: string;
+  /** Checkout de afiliado do 2º plano, quando o produto tem dois planos. */
+  checkoutUrl2?: string;
+  plano2?: { nome?: string; preco?: number; parcelamento?: string; descricao?: string };
 }
 
 /** Template determinístico honesto, sem IA: usa só os dados cadastrados. */
@@ -260,6 +336,16 @@ export function templatePresell(d: DadosProdutoPresell): ConteudoPresell {
       { titulo: "Preço oficial tabelado", descricao: `Preço oficial de ${preco}, sem desconto por conta do afiliado.` },
       { titulo: `Garantia de ${garantia} dias`, descricao: "Compra pela plataforma oficial, com o prazo de garantia informado nesta página." },
     ],
+    destaques: ["Acesso 100% digital", `Garantia de ${garantia} dias`, "Preço oficial tabelado"],
+    para_quem: [
+      nicho ? `Quem quer aprender ${nicho} com material organizado, sem depender de conteúdo solto.` : "Quem quer aprender com material organizado, sem depender de conteúdo solto.",
+      "Quem prefere estudar no próprio ritmo, revisando quando quiser.",
+      "Quem quer ver preço, garantia e conteúdo incluído antes de decidir.",
+    ],
+    // Módulos e planos NUNCA são inventados pelo template: só entram
+    // quando extraídos da página original ou informados no gerador.
+    modulos: [],
+    planos: [],
     o_que_voce_recebe: [
       `Acesso ao material digital: ${produto}`,
       "Instruções de acesso enviadas pela plataforma após a confirmação do pagamento",
@@ -314,12 +400,23 @@ export function validarConteudoPresell(bruto: unknown, d: DadosProdutoPresell): 
     .map((f) => ({ pergunta: txt(f.pergunta, 160), resposta: txt(f.resposta, 400) }))
     .filter((f) => f.pergunta && f.resposta)
     .slice(0, 6);
+  const destaques = sanitizarLista(o.destaques, 5, 60);
+  const paraQuem = sanitizarLista(o.para_quem, 6, 220);
+  const modulos = sanitizarModulos(o.modulos);
+  // Plano da IA só vale se um deles bate com o preço oficial cadastrado:
+  // senão é preço inventado e a página fica sem planos (oferta única).
+  const planosIa = sanitizarPlanos(o.planos);
+  const planos = planosIa.some((pl) => Math.abs(pl.preco - d.preco) < 0.01) ? planosIa : [];
   return {
     titulo_pagina: txt(o.titulo_pagina, 120) || base.titulo_pagina,
     headline: txt(o.headline, 140) || base.headline,
     subheadline: txt(o.subheadline, 300) || base.subheadline,
     badge_destaque: txt(o.badge_destaque, 80) || base.badge_destaque,
     beneficios: beneficios.length >= 4 ? beneficios : base.beneficios,
+    destaques: destaques.length ? destaques : base.destaques,
+    para_quem: paraQuem.length >= 2 ? paraQuem : base.para_quem,
+    modulos,
+    planos,
     o_que_voce_recebe: recebe.length >= 2 ? recebe : base.o_que_voce_recebe,
     // Preço NUNCA vem da IA: é o oficial cadastrado (regra do produtor).
     preco_exibido: base.preco_exibido,
@@ -348,6 +445,179 @@ export function extrairTextoHtml(html: string, limite = 8000): string {
     .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => l.length > 2)
     .join("\n")
     .slice(0, limite);
+}
+
+
+// --- Extração determinística de fatos da página original (2026-12-12) ---
+// A página própria precisa nascer completa (módulos, para quem, planos
+// com parcelamento) sem copiar o produtor e sem inventar: fatos vêm do
+// texto extraído da URL original ou dos campos do gerador. Sem fato,
+// a seção simplesmente não aparece (fallback honesto).
+export interface FatosPaginaOriginal {
+  destaques: string[];
+  para_quem: string[];
+  modulos: ModuloPresell[];
+  planos: PlanoPresell[];
+}
+
+function secaoTexto(linhas: string[], inicio: RegExp, fim: RegExp): string[] {
+  const i = linhas.findIndex((l) => inicio.test(semAcento(l)));
+  if (i < 0) return [];
+  const resto = linhas.slice(i + 1);
+  const j = resto.findIndex((l) => fim.test(semAcento(l)));
+  return j < 0 ? resto : resto.slice(0, j);
+}
+
+export function extrairFatosPagina(texto: string): FatosPaginaOriginal {
+  const limpo = String(texto || "");
+  const linhas = limpo.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => l.length > 2);
+
+  const destaques: string[] = [];
+  // Maior número de aulas citado (bônus de 23 não pode vencer as 255).
+  const aulasNums = [...limpo.matchAll(/(\d{2,4})\s*aulas\b/gi)].map((x) => Number(x[1]));
+  if (aulasNums.length) destaques.push(`+${Math.max(...aulasNums)} aulas`);
+  const horas = limpo.match(/(\d{2,4})\s*horas\b/i);
+  if (horas) destaques.push(`${horas[1]} horas de conteúdo`);
+  if (/acesso\s+(vitalicio|ilimitado|para sempre)/i.test(semAcento(limpo))) destaques.push("Acesso vitalício");
+  if (/100%\s*digital|curso\s+online/i.test(limpo)) destaques.push("100% online");
+
+  // Para quem é: reescrito com palavras próprias a partir do tema da
+  // linha extraída — nunca a frase do produtor copiada.
+  const paraQuemBruto = secaoTexto(linhas, /para quem e/, /o que voce (ira|vai) aprender|modulos|conteudo do curso/)
+    .filter((l) => l.length >= 40 && l.length <= 220 && !/timer|horas,|minutos,/i.test(l))
+    .slice(0, 4);
+  const paraQuem = paraQuemBruto.map((l) => {
+    const t = semAcento(l);
+    if (/idade|anos|crianca/.test(t)) return "Quem está começando e quer uma base organizada, respeitando o próprio ritmo de aprendizado.";
+    if (/nivel|iniciante|nocao nenhuma|do zero/.test(t)) return "Quem está começando do zero e ainda não tem noção do material nem das técnicas.";
+    if (/comodidade|casa|computador|celular|tablet|qualquer lugar/.test(t)) return "Quem prefere estudar em casa ou de onde estiver, pelo computador, celular ou tablet.";
+    if (/material|barato|acessivel|condicoes/.test(t)) return "Quem não quer gastar com material caro: o conteúdo usa materiais básicos e acessíveis.";
+    return "Quem quer aprender com material organizado, etapa por etapa, sem depender de conteúdo solto.";
+  }).filter((v, i, a) => a.indexOf(v) === i);
+
+  const modulos: ModuloPresell[] = [];
+  const secaoModulos = secaoTexto(
+    linhas,
+    /o que voce (ira|vai) aprender|conteudo programatico|modulos do curso/,
+    /bonus|conheca o professor|meus trabalhos|evolucao dos alunos|o que voce vai encontrar|escolha um plano|perguntas frequentes/,
+  );
+  let atual: ModuloPresell | null = null;
+  for (const linha of secaoModulos) {
+    const titulo = linha.replace(/^[➤▶►\-•*]\s*/, "").trim();
+    const ehTitulo = /^[➤▶►]/.test(linha) || (titulo.length >= 3 && titulo.length <= 60 && titulo === titulo.toUpperCase() && /[A-ZÀ-Þ]/.test(titulo));
+    if (ehTitulo && titulo.length <= 90) {
+      if (atual) modulos.push(atual);
+      atual = { titulo: limparPromessas(titulo), descricao: "" };
+    } else if (atual && linha.length >= 15) {
+      // Descrição reescrita (não copia a frase do produtor): registra que
+      // há conteúdo sobre o tema; o título do módulo é o fato extraído.
+      atual.descricao = `Aulas dedicadas a ${atual.titulo.toLowerCase()}, apresentadas em etapas para você praticar junto e revisar quando precisar.`;
+    }
+    if (modulos.length >= 15) break;
+  }
+  if (atual && modulos.length < 16) modulos.push(atual);
+
+  const planos: PlanoPresell[] = [];
+  const rePlano = /Plano\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]{1,30}?)(?=[\n.:]|$)([\s\S]{0,300}?)(?=\nPlano\s|\nPERGUNTAS|\nPerguntas|$)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = rePlano.exec(limpo)) !== null && planos.length < 4) {
+    const nome = `Plano ${m[1].trim()}`;
+    // "Escolha um Plano Abaixo" não é plano: ignora nomes genéricos.
+    if (/^plano\s+(abaixo|agora|ideal|perfeito|certo)$/i.test(nome)) continue;
+    const bloco = m[2] || "";
+    const parc = bloco.match(/(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*([\d.]+,\d{2})/i);
+    const precos = [...bloco.matchAll(/R\$\s*([\d.]+(?:,\d{2})?)/gi)]
+      .map((x) => parseNumero(x[1]))
+      .filter((n): n is number => Boolean(n && n > 0));
+    // Preço à vista é o maior do bloco (parcelas são menores).
+    const preco = precos.length ? Math.max(...precos) : undefined;
+    if (!preco) continue;
+    if (planos.some((pl) => pl.nome.toLowerCase() === nome.toLowerCase())) continue;
+    const descricaoLinha = bloco.split("\n").map((l) => l.trim())
+      .find((l) => l.length >= 20 && l.length <= 200 && !/R\$|testar|garantia/i.test(l));
+    planos.push({
+      nome,
+      preco,
+      preco_exibido: formatarPreco(preco),
+      parcelamento: parc ? `${parc[1]}x de ${formatarPreco(parseNumero(parc[2]) || 0)}` : "",
+      descricao: descricaoLinha ? limparPromessas(descricaoLinha) : "",
+      checkout_url: "",
+      destaque: false,
+    });
+  }
+
+  return { destaques, para_quem: paraQuem, modulos: modulos.filter((x) => x.titulo), planos };
+}
+
+/**
+ * Junta fatos extraídos + campos do gerador ao conteúdo (IA ou template)
+ * e liga cada plano ao checkout de afiliado certo: plano do preço
+ * cadastrado -> checkout principal; outro plano -> checkout do 2º plano.
+ * Plano sem checkout fica sem botão direto (a página mostra o caminho
+ * oficial), nunca aponta para o checkout do plano errado.
+ */
+export function aplicarFatosPresell(
+  conteudo: ConteudoPresell,
+  fatos: FatosPaginaOriginal,
+  d: DadosProdutoPresell,
+): ConteudoPresell {
+  const c = sanitizarConteudoPresell(conteudo);
+  if (fatos.modulos.length >= 3) c.modulos = sanitizarModulos(fatos.modulos);
+  if (fatos.para_quem.length >= 2) c.para_quem = sanitizarLista(fatos.para_quem, 6, 220);
+  if (fatos.destaques.length) {
+    c.destaques = sanitizarLista([...fatos.destaques, ...c.destaques], 5, 60);
+  }
+
+  let planos = fatos.planos.length ? sanitizarPlanos(fatos.planos) : c.planos;
+  // Preço de plano só é exibido se um plano bate com o preço oficial
+  // cadastrado; senão pode ser preço velho/errado da extração.
+  if (planos.length && !planos.some((pl) => Math.abs(pl.preco - d.preco) < 0.01)) planos = [];
+
+  const checkout2 = sanitizarUrl(d.checkoutUrl2 || "");
+  const plano2Preco = d.plano2?.preco && d.plano2.preco > 0 ? d.plano2.preco : undefined;
+  if (plano2Preco && Math.abs(plano2Preco - d.preco) >= 0.01
+      && !planos.some((pl) => Math.abs(pl.preco - plano2Preco) < 0.01)) {
+    planos = [...planos, {
+      nome: limparPromessas(d.plano2?.nome || "Plano alternativo").slice(0, 60) || "Plano alternativo",
+      preco: plano2Preco,
+      preco_exibido: formatarPreco(plano2Preco),
+      parcelamento: limparPromessas(d.plano2?.parcelamento || "").slice(0, 80),
+      descricao: limparPromessas(d.plano2?.descricao || "").slice(0, 240),
+      checkout_url: "",
+      destaque: false,
+    }];
+  }
+  if (plano2Preco && !planos.some((pl) => Math.abs(pl.preco - d.preco) < 0.01)) {
+    planos = [{
+      nome: "Plano principal", preco: d.preco, preco_exibido: formatarPreco(d.preco),
+      parcelamento: "", descricao: "", checkout_url: "", destaque: true,
+    }, ...planos];
+  }
+
+  const nomePlano2 = semAcento(d.plano2?.nome || "");
+  c.planos = planos.map((pl) => {
+    const ehPrincipal = Math.abs(pl.preco - d.preco) < 0.01;
+    const ehPlano2 = !ehPrincipal
+      && (plano2Preco ? Math.abs(pl.preco - plano2Preco) < 0.01
+        : Boolean(nomePlano2) && semAcento(pl.nome).includes(nomePlano2.replace(/^plano\s+/, "")));
+    return {
+      ...pl,
+      destaque: ehPrincipal,
+      checkout_url: ehPrincipal
+        ? sanitizarUrl(d.checkoutUrl || pl.checkout_url || "")
+        : ehPlano2 && /^https?:\/\//i.test(checkout2)
+          ? checkout2
+          : /^https?:\/\//i.test(pl.checkout_url) && pl.checkout_url !== sanitizarUrl(d.checkoutUrl || "")
+            ? pl.checkout_url
+            : "",
+    };
+  }).sort((a, b) => Number(b.destaque) - Number(a.destaque));
+
+  const principal = c.planos.find((pl) => pl.destaque);
+  if (principal?.parcelamento) {
+    c.condicao_pagamento = `${principal.preco_exibido} à vista ou ${principal.parcelamento} no cartão, conforme as condições da plataforma no checkout.`;
+  }
+  return sanitizarConteudoPresell(c);
 }
 
 /** Títulos/descrições Google alinhados à headline (≤30 / ≤90, sem "…"). */

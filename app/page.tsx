@@ -109,13 +109,17 @@ export default function Page() {
   // Formulário do gerador PERSISTE no navegador: antes ele voltava vazio ao
   // reabrir o painel, o checkout sumia, "Gerar" falhava no servidor e a
   // página velha continuava no ar sem o Lucas perceber o erro.
-  const [presellFormSalvo] = useState(() => load("presellForm", { produtoId: "", nome: "", nicho: "", preco: "", urlOriginal: "", checkout: "", slug: "", regras: "" }));
+  const [presellFormSalvo] = useState(() => load("presellForm", { produtoId: "", nome: "", nicho: "", preco: "", urlOriginal: "", checkout: "", checkout2: "", plano2Nome: "", plano2Preco: "", plano2Parcelamento: "", slug: "", regras: "" }));
   const [presellProdutoId, setPresellProdutoId] = useState(presellFormSalvo.produtoId || "");
   const [presellNome, setPresellNome] = useState(presellFormSalvo.nome || "");
   const [presellNicho, setPresellNicho] = useState(presellFormSalvo.nicho || "");
   const [presellPreco, setPresellPreco] = useState(presellFormSalvo.preco || "");
   const [presellUrlOriginal, setPresellUrlOriginal] = useState(presellFormSalvo.urlOriginal || "");
   const [presellCheckout, setPresellCheckout] = useState(presellFormSalvo.checkout || "");
+  const [presellCheckout2, setPresellCheckout2] = useState(presellFormSalvo.checkout2 || "");
+  const [presellPlano2Nome, setPresellPlano2Nome] = useState(presellFormSalvo.plano2Nome || "");
+  const [presellPlano2Preco, setPresellPlano2Preco] = useState(presellFormSalvo.plano2Preco || "");
+  const [presellPlano2Parcelamento, setPresellPlano2Parcelamento] = useState(presellFormSalvo.plano2Parcelamento || "");
   const [presellSlug, setPresellSlug] = useState(presellFormSalvo.slug || "");
   const [presellRegras, setPresellRegras] = useState(presellFormSalvo.regras || "");
   const [paginaGerada, setPaginaGerada] = useState<PaginaPresell | null>(() => {
@@ -144,8 +148,8 @@ export default function Page() {
   useEffect(() => { save("gate0Checklists", gate0); }, [gate0]);
   useEffect(() => { save("paginaGerada", paginaGerada); }, [paginaGerada]);
   useEffect(() => {
-    save("presellForm", { produtoId: presellProdutoId, nome: presellNome, nicho: presellNicho, preco: presellPreco, urlOriginal: presellUrlOriginal, checkout: presellCheckout, slug: presellSlug, regras: presellRegras });
-  }, [presellProdutoId, presellNome, presellNicho, presellPreco, presellUrlOriginal, presellCheckout, presellSlug, presellRegras]);
+    save("presellForm", { produtoId: presellProdutoId, nome: presellNome, nicho: presellNicho, preco: presellPreco, urlOriginal: presellUrlOriginal, checkout: presellCheckout, checkout2: presellCheckout2, plano2Nome: presellPlano2Nome, plano2Preco: presellPlano2Preco, plano2Parcelamento: presellPlano2Parcelamento, slug: presellSlug, regras: presellRegras });
+  }, [presellProdutoId, presellNome, presellNicho, presellPreco, presellUrlOriginal, presellCheckout, presellCheckout2, presellPlano2Nome, presellPlano2Preco, presellPlano2Parcelamento, presellSlug, presellRegras]);
   useEffect(() => {
     setUsuario(load("usuario", null));
     if (supabase) supabase.auth.getUser().then(({ data }) => {
@@ -306,6 +310,13 @@ export default function Page() {
     setPresellPreco(String(pagina.preco).replace(".", ","));
     setPresellUrlOriginal(pagina.urlOriginal || "");
     setPresellCheckout(pagina.checkoutUrl || "");
+    const plano2Salvo = (pagina.conteudo.planos || []).find((pl) => !pl.destaque);
+    if (plano2Salvo) {
+      setPresellCheckout2(plano2Salvo.checkout_url || "");
+      setPresellPlano2Nome(plano2Salvo.nome);
+      setPresellPlano2Preco(String(plano2Salvo.preco).replace(".", ","));
+      setPresellPlano2Parcelamento(plano2Salvo.parcelamento || "");
+    }
     setPresellSlug(pagina.slug);
     if (pagina.regrasProdutor) setPresellRegras(pagina.regrasProdutor);
     aplicarPaginaGerada(pagina);
@@ -496,6 +507,8 @@ export default function Page() {
         body: JSON.stringify({
           produto: presellNome, nicho: presellNicho, preco: presellPreco,
           urlOriginal: sanitizarUrl(presellUrlOriginal), checkoutUrl: sanitizarUrl(presellCheckout),
+          checkoutUrl2: sanitizarUrl(presellCheckout2), plano2Nome: presellPlano2Nome,
+          plano2Preco: presellPlano2Preco, plano2Parcelamento: presellPlano2Parcelamento,
           slug: slugify(presellSlug || presellNome), regrasProdutor: presellRegras, garantiaDias: 7,
         }),
         headers: { "Content-Type": "application/json" }, method: "POST",
@@ -831,13 +844,23 @@ export default function Page() {
           </div>
           <Campo label="URL da Página Original (Base)" ajuda="Página oficial do produto. O painel lê o texto dela para montar a sua; se bloquear, gera com os dados cadastrados." value={presellUrlOriginal} onChange={(v) => setPresellUrlOriginal(sanitizarUrl(v))} placeholder="https://..." />
           <Campo label="Link de Checkout de Afiliado (Destino dos Botões CTA) *" ajuda="É para onde o botão da sua página leva. Ex.: link go.hotmart.com do seu afiliado." value={presellCheckout} onChange={(v) => setPresellCheckout(sanitizarUrl(v))} placeholder="https://go.hotmart.com/..." />
+          <div className="mt-3 rounded border border-slate-700 p-3">
+            <p className="text-sm font-bold text-slate-200">Produto com dois planos? (opcional)</p>
+            <p className="text-xs text-slate-400">Ex.: Vitalício + Bienal. A página mostra os dois planos com parcelamento (extraídos da página original quando possível) e cada botão vai direto ao checkout do seu plano. Produto de plano único: deixe vazio.</p>
+            <Campo label="Checkout de Afiliado do 2º Plano" ajuda="Link go.hotmart.com do outro plano (ex.: Bienal). Sem ele, o 2º plano aparece sem botão direto." value={presellCheckout2} onChange={(v) => setPresellCheckout2(sanitizarUrl(v))} placeholder="https://go.hotmart.com/..." />
+            <div className="grid gap-2 md:grid-cols-3">
+              <Campo label="Nome do 2º plano" value={presellPlano2Nome} onChange={setPresellPlano2Nome} placeholder="Plano Bienal" />
+              <Campo label="Preço do 2º plano (R$)" value={presellPlano2Preco} onChange={setPresellPlano2Preco} placeholder="180,00" inputMode="decimal" />
+              <Campo label="Parcelamento do 2º plano" value={presellPlano2Parcelamento} onChange={setPresellPlano2Parcelamento} placeholder="12x de R$ 18,62" />
+            </div>
+          </div>
           <label className="mt-3 block text-sm text-slate-300">Regras do Produtor</label>
           <p className="text-xs text-slate-400">Puxadas da Mineração quando o produto veio de lá. A IA e o modelo honesto obedecem a estas regras.</p>
           <textarea value={presellRegras} onChange={(e) => setPresellRegras(e.target.value)} rows={4} placeholder="Ex.: apresentar-se como Representante Comercial / Afiliado Autorizado; sem promessas de prazo; sem desconto próprio; preço tabelado oficial." className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-3 py-2" />
 
           <div className="mt-4 flex flex-wrap gap-2">
             <button onClick={() => void gerarPaginaPropria()} disabled={gerandoPagina} className="rounded bg-green px-5 py-3 font-bold text-slate-900">{gerandoPagina ? "Gerando página…" : "Gerar e Publicar Página Própria"}</button>
-            <button onClick={() => { if (formularioTemConteudo([presellNome, presellUrlOriginal, presellCheckout, presellRegras]) && !confirmarExcluir("Limpar os campos do gerador de página?\n\nIsso só limpa o formulário — a página já publicada continua no ar até você excluir na lista abaixo.")) return; setPresellProdutoId(""); setPresellNome(""); setPresellNicho(""); setPresellPreco(""); setPresellUrlOriginal(""); setPresellCheckout(""); setPresellSlug(""); setPresellRegras(""); setMensagem("Campos do gerador limpos. A página publicada, se houver, continua no ar."); }} className="rounded border border-slate-500 px-4 py-3 text-slate-200">Limpar campos</button>
+            <button onClick={() => { if (formularioTemConteudo([presellNome, presellUrlOriginal, presellCheckout, presellRegras]) && !confirmarExcluir("Limpar os campos do gerador de página?\n\nIsso só limpa o formulário — a página já publicada continua no ar até você excluir na lista abaixo.")) return; setPresellProdutoId(""); setPresellNome(""); setPresellNicho(""); setPresellPreco(""); setPresellUrlOriginal(""); setPresellCheckout(""); setPresellCheckout2(""); setPresellPlano2Nome(""); setPresellPlano2Preco(""); setPresellPlano2Parcelamento(""); setPresellSlug(""); setPresellRegras(""); setMensagem("Campos do gerador limpos. A página publicada, se houver, continua no ar."); }} className="rounded border border-slate-500 px-4 py-3 text-slate-200">Limpar campos</button>
           </div>
           {presellAviso && <p className="mt-3 rounded bg-yellow-900/50 p-3 text-sm text-yellow-200">{presellAviso}</p>}
 

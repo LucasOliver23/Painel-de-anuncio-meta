@@ -6,8 +6,8 @@
 // Nada aqui publica campanha nem gasta dinheiro.
 import { NextRequest, NextResponse } from "next/server";
 import {
-  anunciosDaPagina, extrairTextoHtml, parseNumero, sanitizarUrl, slugify,
-  templatePresell, validarConteudoPresell,
+  anunciosDaPagina, aplicarFatosPresell, extrairFatosPagina, extrairTextoHtml,
+  parseNumero, sanitizarUrl, slugify, templatePresell, validarConteudoPresell,
   type ConteudoPresell, type DadosProdutoPresell, type PaginaPresell,
 } from "../../../lib/presell";
 import { excluirPagina, listarPaginas, obterPagina, persistenciaPaginas, salvarPagina } from "../../../lib/paginas";
@@ -26,7 +26,7 @@ async function textoPaginaOriginal(url: string): Promise<{ texto: string; aviso?
     }).finally(() => clearTimeout(timer));
     if (!r.ok) return { texto: "", aviso: `A página original respondeu ${r.status}. Gerando a partir do nome, nicho e regras cadastradas.` };
     const html = (await r.text()).slice(0, 600_000);
-    const texto = extrairTextoHtml(html);
+    const texto = extrairTextoHtml(html, 24000);
     if (texto.length < 120) return { texto: "", aviso: "A página original quase não devolveu texto (pode bloquear leitura). Gerando a partir dos dados cadastrados." };
     return { texto };
   } catch {
@@ -37,7 +37,7 @@ async function textoPaginaOriginal(url: string): Promise<{ texto: string; aviso?
 function promptIA(d: DadosProdutoPresell & { checkoutUrl: string }, textoBase: string): string {
   return [
     "Você cria o conteúdo de uma página de pré-venda (presell) de afiliado, em português do Brasil, honesta e conforme o Google Ads.",
-    "Responda SOMENTE com JSON válido, sem markdown, com as chaves: titulo_pagina, headline, subheadline, badge_destaque, beneficios (array de 4 a 6 objetos {titulo, descricao}), o_que_voce_recebe (array de strings), preco_exibido, condicao_pagamento, texto_cta, garantia_dias (número), faq (array de 4 objetos {pergunta, resposta}), aviso_legal_rodape.",
+    "Responda SOMENTE com JSON válido, sem markdown, com as chaves: titulo_pagina, headline, subheadline, badge_destaque, beneficios (array de 4 a 6 objetos {titulo, descricao}), destaques (array de até 5 strings curtas com fatos, ex.: '+255 aulas'), para_quem (array de 3 a 4 strings), modulos (array de objetos {titulo, descricao} SOMENTE com módulos que aparecem no texto extraído, reescritos com palavras próprias; vazio se não houver), planos (array de objetos {nome, preco número, parcelamento, descricao} SOMENTE com planos/preços que aparecem no texto extraído; vazio se não houver; nunca inclua link de checkout), o_que_voce_recebe (array de strings), preco_exibido, condicao_pagamento, texto_cta, garantia_dias (número), faq (array de 4 objetos {pergunta, resposta}), aviso_legal_rodape.",
     `Produto: ${d.produto}`,
     `Nicho: ${d.nicho || "não informado"}`,
     `Preço oficial tabelado: R$ ${d.preco} — não invente desconto, não mude o preço.`,
@@ -100,9 +100,18 @@ export async function POST(req: NextRequest) {
   if (urlOriginal && !/^https?:\/\//i.test(urlOriginal)) return NextResponse.json({ error: "A URL da página original precisa começar com https://." }, { status: 400 });
 
   const slug = slugify(String(body.slug || produto));
+  const checkoutUrl2 = sanitizarUrl(body.checkoutUrl2 || body.checkout_url_2 || "");
+  if (checkoutUrl2 && !/^https?:\/\//i.test(checkoutUrl2)) return NextResponse.json({ error: "O checkout do 2º plano precisa começar com https:// (ou deixe vazio)." }, { status: 400 });
   const dados: DadosProdutoPresell = {
+    checkoutUrl,
+    checkoutUrl2: checkoutUrl2 || undefined,
     garantiaDias: parseNumero(body.garantiaDias) || 7,
     nicho: String(body.nicho || "").trim(),
+    plano2: {
+      nome: String(body.plano2Nome || "").trim() || undefined,
+      parcelamento: String(body.plano2Parcelamento || "").trim() || undefined,
+      preco: parseNumero(body.plano2Preco),
+    },
     preco,
     produto,
     regrasProdutor: String(body.regrasProdutor || "").trim(),
@@ -129,6 +138,15 @@ export async function POST(req: NextRequest) {
   }
   if (fonte === "template" && !avisoIa) {
     avisoIa = "Sem GEMINI_API_KEY nem GROQ_API_KEY configuradas: página gerada com o modelo honesto a partir dos dados cadastrados (não é IA). Revise e edite no painel.";
+  }
+
+  // Fatos determinísticos da página original (módulos/planos/para quem)
+  // entram por cima da IA/template: página nasce completa sem inventar.
+  const fatos = extrairFatosPagina(textoBase);
+  conteudo = aplicarFatosPresell(conteudo, fatos, dados);
+  const planoSemCheckout = conteudo.planos.find((pl) => !pl.destaque && !pl.checkout_url);
+  if (planoSemCheckout) {
+    avisoIa = [avisoIa, `A página mostra o ${planoSemCheckout.nome} (${planoSemCheckout.preco_exibido}), mas sem botão direto: cole o checkout de afiliado desse plano no campo "Checkout do 2º plano" do gerador e gere de novo para o botão ir direto ao pagamento.`].filter(Boolean).join(" ");
   }
 
   const existente = await obterPagina(slug);
@@ -166,12 +184,22 @@ async function editar(req: NextRequest) {
   const atual = await obterPagina(slug);
   if (!atual) return NextResponse.json({ error: "Página não encontrada para editar." }, { status: 404 });
   const preco = parseNumero(body.preco) || atual.preco;
-  const dados: DadosProdutoPresell = { garantiaDias: atual.conteudo.garantia_dias, nicho: atual.nicho, preco, produto: atual.produto, regrasProdutor: atual.regrasProdutor };
+  const checkoutEditado = sanitizarUrl(body.checkoutUrl || atual.checkoutUrl);
+  const dados: DadosProdutoPresell = {
+    checkoutUrl: checkoutEditado,
+    checkoutUrl2: sanitizarUrl(body.checkoutUrl2 || "") || undefined,
+    garantiaDias: atual.conteudo.garantia_dias, nicho: atual.nicho, preco,
+    produto: atual.produto, regrasProdutor: atual.regrasProdutor,
+  };
   const conteudoBruto = { ...atual.conteudo, ...(body.conteudo || {}) };
   const pagina = await salvarPagina({
     ...atual,
-    checkoutUrl: sanitizarUrl(body.checkoutUrl || atual.checkoutUrl),
-    conteudo: validarConteudoPresell(conteudoBruto, dados),
+    checkoutUrl: checkoutEditado,
+    conteudo: aplicarFatosPresell(
+      validarConteudoPresell(conteudoBruto, dados),
+      { destaques: [], modulos: [], para_quem: [], planos: [] },
+      dados,
+    ),
     fonte: "editado",
     preco,
     atualizadoEm: new Date().toISOString(),
